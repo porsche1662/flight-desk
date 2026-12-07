@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-07a: runs without Claude (no live weather); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-07b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -143,6 +143,14 @@ tr.bestrow td{font-weight:800;font-size:18px}
 .days button.lc{opacity:.78;outline:1px dashed var(--muted);outline-offset:-3px}.days button.chg{position:relative}.days button.chg::after{content:'';position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:var(--ink);border:1px solid var(--bg)}
 .lwi{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px 12px;line-height:1.7}
 .live-h{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 12px}.live-h h2{margin:0}
+/* v8.38 alert-count button: same red bold text, pill so it reads as tappable, 44 px tap target */
+.albtn{font:inherit;font-weight:700;color:var(--ifr);background:var(--badbg);border:1.5px solid var(--ifr);border-radius:999px;min-height:44px;padding:0 14px;display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.albtn:focus-visible{outline:3px solid var(--ifr);outline-offset:2px}
+[data-alj]{scroll-margin-top:calc(env(safe-area-inset-top,0px) + 72px)}
+[data-alj]:focus{outline:none}
+.alflash{animation:alflash 2s ease-out}
+@keyframes alflash{0%,40%{box-shadow:0 0 0 4px var(--ifr)}100%{box-shadow:0 0 0 4px transparent}}
+@media (prefers-reduced-motion: reduce){.alflash{animation:none;box-shadow:0 0 0 4px var(--ifr)}}
 .live-g{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}@media(min-width:760px){.live-g{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
 .w7{display:grid;grid-template-columns:repeat(7,minmax(7.6em,1fr));gap:8px}.d7{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:3px}.d7 i{font-style:normal;font-size:13px;color:var(--muted);line-height:1.3}.d7 .hl{font:700 18px var(--fm)}.lv{color:#fff;border-radius:4px;padding:2px 7px;font:700 12px var(--fm);width:max-content}
 :root{--catg:light-dark(#5b6875,#93a7bb);--cat:var(--catg);--oncat:light-dark(#fff,#0b1622)}
@@ -259,6 +267,783 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
 <section id="v-check" data-v hidden></section>
 <section id="v-plane" data-v hidden></section>
 </div></main>
+<script id="wxjs">
+/* N224LW Flight Desk weather engine, browser edition: a JavaScript port of ../wx.py for the standalone (GitHub Pages) copy.
+   wxjs(args,{refresh}) takes the argument list the page hands runWx (the wx.py command line: the main weather call, or
+   FIND / NEAR / RELAY / TRAF / PLATES) and resolves to the same JSON wx.py prints, plus d.at (when it was fetched).
+   - aviationweather.gov, aeronav.faa.gov and api.adsb.lol send no CORS header, so they go through the Flight Desk relay
+     (relay/worker.js, a Cloudflare Worker): RELAY + '/p?u=' + encodeURIComponent(url). Everything else is called directly.
+   - OurAirports and the FAA d-TPP plate lists come from data/ (build_data.py) instead of the 12 MB CSV / 16 MB XML that
+     wx.py downloads; the full d-TPP metafile is fetched through the relay only if data/ has no cycle covering today.
+   - Results are cached 10 min per argument list (refresh skips it), like the Composio path; G-AIRMET/AIRMET/SIGMET 5 min
+     and SPC outlooks 15 min are shared between calls.
+   - If aviationweather.gov can't be reached at all it throws {code:'wx_failed',message} so the page keeps its saved weather.
+   build_site.py swaps RELAY for RELAY_URL. Tests (test_parity.mjs) set wxjs.cfg.relay='' and wxjs.cfg.data. */
+(function (root) {
+  'use strict';
+  const RELAY = "https://flight-desk-relay.porsche1662.workers.dev";
+  const cfg = { relay: RELAY, data: null, headers: {}, ttl: 600000 };
+  const NOCORS = new Set(['aviationweather.gov', 'aeronav.faa.gov', 'api.adsb.lol']);
+  const W = 'https://aviationweather.gov/api/data/';
+  const ID = /^[A-Z0-9]{3,4}$/;
+  const REASONS = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 429: 'Too Many Requests',
+    500: 'Internal Server Error', 502: 'Bad Gateway', 503: 'Service Unavailable', 504: 'Gateway Timeout' };
+
+  /* ---------- Python-compatible helpers ---------- */
+  const isDict = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+  const gt = (o, k) => (isDict(o) && o[k] !== undefined ? o[k] : null);
+  const pick = (r, ks) => { const o = {}; for (const k of ks) o[k] = gt(r, k); return o; };
+  const msg = e => String((e && e.message) || e);
+  const clip = (s, n) => String(s).slice(0, n);
+  const rad = x => x * (Math.PI / 180);
+  const deg = x => x * (180 / Math.PI);
+  const pymod = (a, b) => ((a % b) + b) % b;
+  const clamp1 = x => Math.max(-1, Math.min(1, x));
+  const pad2 = n => String(n).padStart(2, '0');
+  const pyStrF = x => (Number.isInteger(x) ? x + '.0' : String(x));
+  const firstTruthy = (L, k) => { for (const q of L) if (q[k]) return q[k]; return null; };
+  function pyRound(x, n) {
+    n = n || 0;
+    const y = n ? x * Math.pow(10, n) : x;
+    if (Math.abs(y % 1) === 0.5) { const f = Math.floor(y), r = f % 2 === 0 ? f : f + 1; return n ? r / Math.pow(10, n) : r; }
+    return n ? Number(x.toFixed(n)) : Math.round(y);
+  }
+  function pyFloat(v) {
+    if (typeof v === 'number') return v;
+    if (typeof v === 'boolean') return v ? 1 : 0;
+    if (typeof v === 'string') {
+      const s = v.trim();
+      if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(s)) return Number(s);
+      if (/^[+-]?inf(inity)?$/i.test(s)) return s[0] === '-' ? -Infinity : Infinity;
+      if (/^[+-]?nan$/i.test(s)) return NaN;
+      throw new Error("could not convert string to float: '" + v + "'");
+    }
+    throw new Error("float() argument must be a string or a real number, not '" + (v === null || v === undefined ? 'NoneType' : typeof v) + "'");
+  }
+  const pyLoads = t => { if (!String(t).trim()) throw new Error('Expecting value: line 1 column 1 (char 0)'); return JSON.parse(t); };
+  const hav = (p1, l1, p2, l2) => 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin((l2 - l1) / 2) ** 2));
+  const acosNm = (la1, lo1, la2, lo2) => { const p1 = rad(la1), p2 = rad(la2), dl = rad(lo2 - lo1);
+    return 3440.065 * Math.acos(clamp1(Math.sin(p1) * Math.sin(p2) + Math.cos(p1) * Math.cos(p2) * Math.cos(dl))) };
+  const brgTo = (la1, lo1, la2, lo2) => { const p1 = rad(la1), p2 = rad(la2), dl = rad(lo2 - lo1);
+    return pymod(deg(Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl))) + 360, 360) };
+  const shard = (s, n) => { let h = 0; for (const ch of String(s).slice(-3)) h = (h * 31 + ch.charCodeAt(0)) % 2147483647; return h % n; };
+
+  /* ---------- network ---------- */
+  async function http(url, t) {
+    let u = url;
+    if (cfg.relay && NOCORS.has(new URL(url).hostname)) {
+      if (/REPLACE/.test(cfg.relay)) throw new Error('weather relay not set up yet (RELAY_URL in build_site.py)');
+      u = cfg.relay.replace(/\/+$/, '') + '/p?u=' + encodeURIComponent(url);
+    }
+    const ac = typeof AbortController === 'function' ? new AbortController() : null;
+    const tm = ac ? setTimeout(() => ac.abort(), t * 1000) : 0;
+    try {
+      const r = await fetch(u, { headers: cfg.headers, signal: ac ? ac.signal : undefined, credentials: 'omit' });
+      const body = await r.text();
+      return { status: r.status, reason: r.statusText || REASONS[r.status] || '', body };
+    } catch (e) {
+      if (e && e.name === 'AbortError') throw new Error('The read operation timed out');
+      throw new Error(msg(e));
+    } finally { if (tm) clearTimeout(tm); }
+  }
+  const httpErr = r => 'HTTP Error ' + r.status + ': ' + r.reason;
+  /* wx.py g(): JSON or {_err}; HTTP 4xx answers at once, 5xx / network errors are tried twice */
+  async function g(u, t) {
+    let er = '';
+    for (let k = 0; k < 2; k++) {
+      try {
+        const r = await http(u, t || 20);
+        if (r.status >= 400) { const m = clip(httpErr(r), 120); if (r.status < 500) return { _err: m }; er = m; continue; }
+        return pyLoads(r.body);
+      } catch (e) { er = clip(msg(e), 120); }
+    }
+    return { _err: er };
+  }
+  /* wx.py g2() (PLATES): empty answer = [], any failure retried n times */
+  async function g2(u, n) {
+    let er = '';
+    for (let k = 0; k < (n || 2); k++) {
+      try {
+        const r = await http(u, 20);
+        if (r.status >= 400) throw new Error(httpErr(r));
+        return r.body.trim() ? JSON.parse(r.body) : [];
+      } catch (e) { er = clip(msg(e), 120); }
+    }
+    return { _err: er };
+  }
+  /* shared feeds (same URL every call): kept ttl ms in memory, failures not kept */
+  const GC = new Map();
+  async function gc(u, ttl, t) {
+    const e = GC.get(u), now = Date.now();
+    if (e && now - e.at < ttl) return e.p;
+    const p = g(u, t);
+    GC.set(u, { at: now, p });
+    const r = await p;
+    if (isDict(r) && '_err' in r) { const x = GC.get(u); if (x && x.p === p) GC.delete(u); }
+    return r;
+  }
+
+  /* ---------- prebuilt data (data/, cached by the service worker on the phone) ---------- */
+  const DC = new Map();
+  function data(path) {
+    let p = DC.get(path);
+    if (!p) {
+      p = cfg.data ? Promise.resolve().then(() => cfg.data(path))
+        : fetch(new URL('data/' + path, (root.document && root.document.baseURI) || root.location.href).href)
+          .then(r => { if (!r.ok) throw new Error('data/' + path + ': HTTP ' + r.status); return r.json(); });
+      p = p.catch(e => { DC.delete(path); throw new Error('airport data not available (' + msg(e) + ')'); });
+      DC.set(path, p);
+    }
+    return p;
+  }
+  const dmeta = () => data('meta.json');
+  let APT = null;
+  function apts() {
+    if (!APT) {
+      APT = data('apt.json').then(j => {
+        const n = j.n, C = {}, same = j.same || '=', T = j.types;
+        for (const k of Object.keys(j.cols)) { C[k] = j.cols[k].split(j.sep || '|'); if (C[k].length !== n) throw new Error('apt.json column ' + k + ' is damaged'); }
+        const rows = new Array(n), by = new Map();
+        for (let i = 0; i < n; i++) {
+          const id = C.ident[i], v = x => (x === same ? id : x), region = C.region[i];
+          const r = { ident: id, gps: v(C.gps[i]), icao: v(C.icao[i]), iata: C.iata[i], local: v(C.local[i]), type: T[+C.type[i]], name: C.name[i],
+            city: C.city[i], region, country: region.slice(0, region.indexOf('-')), elevS: C.elev[i], latS: C.lat[i], lonS: C.lon[i], kw: C.kw[i], rw: C.rw[i] ? +C.rw[i] : 0 };
+          rows[i] = r;
+          for (const c of new Set([r.gps, r.icao, r.ident, r.local])) if (c) { let L = by.get(c); if (!L) by.set(c, (L = [])); L.push(i); }
+        }
+        return { rows, by };
+      }).catch(e => { APT = null; throw e; });
+    }
+    return APT;
+  }
+  async function oaDetail(ident) {
+    const m = await dmeta(), NS = (m.oa && m.oa.shards) || 64;
+    const j = await data('oa/' + pad2(shard(ident, NS)) + '.json');
+    return j[ident] || [[], []];
+  }
+  async function oaPos(i) {
+    const { rows, by } = await apts();
+    for (const k of by.get(i) || []) { const r = rows[k]; return [pyFloat(r.latS), pyFloat(r.lonS)]; }
+    return null;
+  }
+  async function oaInfo(i) {
+    const { rows, by } = await apts();
+    for (const k of by.get(i) || []) {
+      const r = rows[k];
+      let el = null;
+      try { el = pyRound(pyFloat(r.elevS)); } catch (e) { el = null; }
+      return { id: i, name: r.name, city: r.city, region: r.region, elev_ft: el, lat: pyFloat(r.latS), lon: pyFloat(r.lonS) };
+    }
+    return null;
+  }
+  const FORD = new Map([['ATIS', 0], ['AWOS', 0], ['ASOS', 0], ['CLD', 1], ['CD', 1], ['GND', 2], ['TWR', 3], ['CTAF', 4], ['UNIC', 5], ['DEP', 6], ['APP', 7], ['A/D', 7], ['CNTR', 8]]);
+  async function oaFreq(i) {
+    const { rows, by } = await apts();
+    const ids = [...new Set((by.get(i) || []).map(k => rows[k].ident))], out = [];
+    for (const id of ids) for (const s of (await oaDetail(id))[0]) { const [type, desc, mhz] = s.split('|'); out.push({ type, desc, mhz }); }
+    const key = f => { const v = FORD.get((f.type || '').toUpperCase()); return v === undefined ? 9 : v; };
+    out.sort((a, b) => key(a) - key(b));
+    return out.slice(0, 12);
+  }
+  const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const cmpT = (a, b) => { for (let k = 0; k < a.length; k++) { const c = cmp(a[k], b[k]); if (c) return c; } return 0; };
+
+  /* ---------- FIND <words> ---------- */
+  async function cmdFind(raw) {
+    const q = String(raw).replace(/\+/g, ' ').replace(/[^A-Za-z0-9 ]/g, ' ').trim().toLowerCase();
+    try {
+      const { rows } = await apts();
+      const words = q.split(/\s+/).filter(Boolean), TY = { large_airport: 0, medium_airport: 1, small_airport: 2, seaplane_base: 3 }, res = [];
+      for (const r of rows) {
+        if (!(r.type in TY)) continue;
+        const hay = [r.gps, r.icao, r.ident, r.iata, r.local, r.name, r.city, r.kw].join(' ').toLowerCase();
+        if (words.length && words.every(w => hay.includes(w))) res.push(r);
+      }
+      const Q = q.toUpperCase(), kf = r => [[r.gps, r.icao, r.ident, r.iata].includes(Q) ? 0 : 1, r.country === 'US' ? 0 : 1, TY[r.type], r.name];
+      res.sort((a, b) => cmpT(kf(a), kf(b)));
+      return { ok: 1, n: res.length, find: res.slice(0, 12).map(r => ({ id: r.gps || r.icao || r.ident, name: r.name, city: r.city, region: r.region, type: r.type, elev: r.elevS, lat: r.latS, lon: r.lonS })) };
+    } catch (e) { return { ok: 1, find: [], _err: clip(msg(e), 150) }; }
+  }
+
+  /* ---------- NEAR <lat> <lon> ---------- */
+  async function near(la, lo) {
+    if (!(-90 <= la && la <= 90 && -180 <= lo && lo <= 180)) throw new Error('position out of range');
+    const { rows } = await apts();
+    const TY = new Set(['large_airport', 'medium_airport', 'small_airport']), res = [], cl = Math.cos(rad(la));
+    for (const r of rows) {
+      if (!TY.has(r.type)) continue;
+      let a, b;
+      try { a = pyFloat(r.latS); b = pyFloat(r.lonS); } catch (e) { continue; }
+      if (Math.abs(a - la) > 1.2 || Math.abs(pymod(b - lo + 540, 360) - 180) * cl > 1.2) continue;
+      const p1 = rad(la), p2 = rad(a), dl = rad(b - lo);
+      const nm = 3440.065 * 2 * Math.asin(Math.sqrt(Math.sin((p2 - p1) / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2));
+      const i = [r.gps, r.icao, r.ident, r.local].find(x => x && ID.test(x)) || '';
+      if (!i) continue;
+      const pub = /^(?:[A-Z]{4}|[A-Z0-9]{3}|K[0-9][A-Z0-9]{2})$/.test(i);
+      let el = null;
+      try { el = pyRound(pyFloat(r.elevS)); } catch (e) { el = null; }
+      const brg = pymod(deg(Math.atan2(Math.sin(-dl) * Math.cos(p1), Math.cos(p2) * Math.sin(p1) - Math.sin(p2) * Math.cos(p1) * Math.cos(-dl))) + 360, 360);
+      res.push({ id: i, name: r.name, city: r.city, region: r.region, type: r.type, nm: pyRound(nm, 1), pub, elev: el, brg: pyRound(brg) });
+    }
+    res.sort((x, y) => x.nm - y.nm);
+    const seen = new Set(), out = [];
+    for (const x of [...res.filter(x => x.nm <= 1.5).slice(0, 3), ...res.filter(x => x.pub).slice(0, 8)]) if (!seen.has(x.id)) { seen.add(x.id); out.push(x); }
+    out.sort((x, y) => x.nm - y.nm);
+    return [out, res.length];
+  }
+  async function cmdNear(a, b) {
+    try { const [L, n] = await near(pyFloat(a), pyFloat(b)); return { ok: 1, near: L, n }; }
+    catch (e) { return { ok: 1, near: [], _err: clip(msg(e), 150) }; }
+  }
+
+  /* ---------- RELAY <channel>: newest iPhone Shortcut position on ntfy.sh (CORS-enabled) ---------- */
+  async function cmdRelay(ch) {
+    const out = { ok: 1, relay: null, last: 0 };
+    try {
+      if (!/^[A-Za-z0-9_-]{10,64}$/.test(ch)) throw new Error('bad channel');
+      const r = await http('https://ntfy.sh/' + ch + '/json?poll=1&since=12h', 15);
+      if (r.status >= 400) throw new Error(httpErr(r));
+      let ms = r.body.split(/\r\n|\n|\r/).filter(x => x.trim()).map(x => JSON.parse(x));
+      ms = ms.filter(m => m.event === 'message' && /-?\d{1,2}\.\d+\s*[,; ]\s*-?\d{1,3}\.\d+/.test(m.message || ''));
+      if (ms.length) out.last = Math.max(...ms.map(m => m.time || 0));
+      const now = Date.now() / 1000;
+      ms = ms.filter(m => (m.time || 0) >= now - 1200);
+      if (ms.length) {
+        const m = ms.reduce((a, b) => ((b.time || 0) > (a.time || 0) ? b : a)), q = /(-?\d{1,2}\.\d+)\s*[,; ]\s*(-?\d{1,3}\.\d+)/.exec(m.message);
+        const la = pyFloat(q[1]), lo = pyFloat(q[2]);
+        out.relay = { id: gt(m, 'id'), time: gt(m, 'time'), lat: pyRound(la, 4), lon: pyRound(lo, 4) };
+        [out.near, out.n] = await near(la, lo);
+      }
+    } catch (e) { out._err = clip(msg(e), 150); }
+    return out;
+  }
+
+  /* ---------- TRAF <lat> <lon>: ADS-B traffic within 5 nm (adsb.lol through the relay) ---------- */
+  async function cmdTraf(a1, a2) {
+    const out = { ok: 1, ac: [] };
+    try {
+      const la = pyFloat(a1), lo = pyFloat(a2);
+      if (!(-90 <= la && la <= 90 && -180 <= lo && lo <= 180)) throw new Error('position out of range');
+      let d = null;
+      const er = [];
+      for (const [src, u] of [['adsb.lol', 'https://api.adsb.lol/v2/point/' + la.toFixed(4) + '/' + lo.toFixed(4) + '/5']]) {
+        const r = await g(u, 12);
+        if (isDict(r) && Array.isArray(r.ac)) { d = r; out.src = src; break; }
+        er.push(src + ': ' + clip(isDict(r) ? (r._err == null ? 'None' : String(r._err)) : 'bad reply', 80));
+      }
+      // wx.py's backup, api.airplanes.live, now answers 403 "Please visit https://airplanes.live/api-plans": not used here
+      if (d === null) throw new Error(er.join('; '));
+      for (const a of d.ac) {
+        if (a.lat == null || (a.seen_pos || 0) > 60) continue;
+        const al = pyFloat(a.lat), ao = pyFloat(a.lon), dst = acosNm(la, lo, al, ao);
+        if (dst > 5.05) continue;
+        const ab = gt(a, 'alt_baro'), tk = a.track != null ? a.track : gt(a, 'true_heading');
+        out.ac.push({ id: gt(a, 'hex'), cs: (a.flight || '').trim(), reg: gt(a, 'r'), t: gt(a, 't'), alt: ab === 'ground' ? 'g' : ab, gs: gt(a, 'gs'), trk: tk, dst: pyRound(dst, 2), dir: pyRound(brgTo(la, lo, al, ao)), seen: gt(a, 'seen_pos') });
+      }
+    } catch (e) { out._err = clip(msg(e), 150); }
+    return out;
+  }
+
+  /* ---------- PLATES <id>: d-TPP plate list + AWC airport/METAR + OurAirports runway ends ---------- */
+  const DAY28 = 28 * 86400000, E0 = Date.UTC(2026, 10, 26, 9, 1); // d-TPP 2612 began 0901Z 11/26/26 (same anchor as wx.py)
+  function cyc(k) {
+    const e = new Date(E0 + DAY28 * k), y = e.getUTCFullYear(), j = Math.ceil((Date.UTC(y, 0, 1) - E0) / DAY28);
+    return pad2(y % 100) + pad2(k - j + 1);
+  }
+  function edate(s) {
+    const m = /(\d\d)(\d\d)Z\s+(\d\d)\/(\d\d)\/(\d\d)/.exec(s || '');
+    return m ? Date.UTC(2000 + +m[5], +m[3] - 1, +m[4], +m[1], +m[2]) : null;
+  }
+  const unxml = s => s.replace(/&(lt|gt|quot|apos|amp|#(\d+)|#x([0-9a-fA-F]+));/g, (x, n, d, h) =>
+    n === 'lt' ? '<' : n === 'gt' ? '>' : n === 'quot' ? '"' : n === 'apos' ? "'" : n === 'amp' ? '&' : String.fromCodePoint(d ? +d : parseInt(h, 16)));
+  const attrs = s => { const o = {}; let m; const re = /([\w:-]+)\s*=\s*"([^"]*)"/g; while ((m = re.exec(s))) o[m[1]] = unxml(m[2]); return o; };
+  const LIVE = new Map();
+  function liveMeta(c) {
+    let p = LIVE.get(c);
+    if (!p) {
+      p = (async () => {
+        const r = await http('https://aeronav.faa.gov/d-tpp/' + c + '/xml_data/d-tpp_Metafile.xml', 90);
+        if (r.status >= 400) throw new Error(httpErr(r));
+        const b = r.body;
+        if (b.length < 5000000 || !b.slice(-300).includes('/digital_tpp>')) throw new Error('metafile incomplete (' + b.length + ' bytes)');
+        const m = /cycle="(\d{4})" from_edate="([^"]*)" to_edate="([^"]*)"/.exec(b.slice(0, 800));
+        if (!m) throw new Error('metafile header unreadable');
+        return { text: b, cycle: m[1], fromRaw: m[2], toRaw: m[3] };
+      })();
+      p.catch(() => LIVE.delete(c));
+      LIVE.set(c, p);
+    }
+    return p;
+  }
+  async function tppMeta(c) {
+    let pre = null;
+    try { pre = ((await dmeta()).dtpp || []).find(x => x.cycle === c) || null; } catch (e) { pre = null; }
+    const s = pre ? { pre: true, cycle: c, fromRaw: pre.from, toRaw: pre.to, shards: pre.shards } : await liveMeta(c);
+    return { s, cycle: s.cycle, from: s.fromRaw.split('  ').join(' '), to: s.toRaw.split('  ').join(' '), fr: edate(s.fromRaw), tt: edate(s.toRaw) };
+  }
+  async function tppFind(fb, WANT) {
+    if (fb.s.pre) {
+      let best = null;
+      for (const f of new Set([...WANT].map(w => shard(w, fb.s.shards || 32)))) {
+        const j = await data('dtpp/' + fb.cycle + '/' + pad2(f) + '.json');
+        for (const w of WANT) for (const n of j.k[w] || []) if (best === null || n < best[0]) best = [n, j.a[String(n)]];
+      }
+      if (!best) return [null, []];
+      const e = best[1];
+      return [{ name: e[0], faa: e[1], icao: e[2], mil: e[3], city: e[4], state: e[5], vol: e[6] }, e[7].map(([c, n, p, a, d, u]) => ({ c, n, p, a, d, u }))];
+    }
+    const text = fb.s.text, re = /<airport_name\b([^>]*)>/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const at = attrs(m[1]);
+      if (!(WANT.has(at.icao_ident) || WANT.has(at.apt_ident))) continue;
+      const sI = text.lastIndexOf('<state_code ', m.index), cI = text.lastIndexOf('<city_name ', m.index);
+      const st = sI >= 0 ? attrs(text.slice(sI, text.indexOf('>', sI))) : {}, ct = cI >= 0 ? attrs(text.slice(cI, text.indexOf('>', cI))) : {};
+      const end = text.indexOf('</airport_name>', re.lastIndex), body = text.slice(re.lastIndex, end < 0 ? text.length : end), recs = [];
+      const rr = /<record>([\s\S]*?)<\/record>/g;
+      let x;
+      while ((x = rr.exec(body))) {
+        const tx = tag => { const y = new RegExp('<' + tag + '>([\\s\\S]*?)</' + tag + '>').exec(x[1]); return y ? unxml(y[1]) : ''; };
+        recs.push({ c: tx('chart_code'), n: tx('chart_name'), p: tx('pdf_name'), a: tx('amdtnum'), d: tx('amdtdate'), u: tx('useraction') });
+      }
+      return [{ name: gt(at, 'ID'), faa: gt(at, 'apt_ident'), icao: gt(at, 'icao_ident'), mil: gt(at, 'military'), city: ct.ID || '', state: st.ID || '', vol: ct.volume || '' }, recs];
+    }
+    return [null, []];
+  }
+  async function cmdPlates(arg) {
+    const P = ID.test(arg) ? arg : '', out = { ok: 1, id: P, err: {} };
+    const WANT = new Set([P]);
+    if (P.length === 4 && P[0] === 'K') WANT.add(P.slice(1));
+    if (P.length === 3) WANT.add('K' + P);
+    const now = Date.now();
+    async function plates() {
+      const k = Math.floor((now - E0) / DAY28), errs = [];
+      let fb = null;
+      for (const k2 of [k, k - 1, k + 1]) {
+        const c = cyc(k2);
+        let r;
+        try { r = await tppMeta(c); } catch (e) { errs.push(c + ': ' + clip(msg(e), 90)); continue; }
+        if (r.fr && r.tt && r.fr <= now && now < r.tt) { fb = r; break; }
+        errs.push(c + ' runs ' + r.from + ' to ' + r.to);
+        fb = fb || r;
+      }
+      if (!fb) throw new Error(clip(errs.join('; '), 200));
+      const note = fb.fr <= now && now < fb.tt ? '' : 'No d-TPP cycle covering today could be read (' + clip(errs.join('; '), 160) + '); showing cycle ' + fb.cycle + '.';
+      const [hit, recs] = await tppFind(fb, WANT);
+      return { cycle: fb.cycle, from: fb.from, to: fb.to, note, base: 'https://aeronav.faa.gov/d-tpp/' + fb.cycle + '/',
+        search: 'https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dtpp/search/results/?cycle=' + fb.cycle + '&ident=' + ((hit && hit.faa) || P),
+        apt: hit, recs: recs.filter(r => r.u !== 'D') };
+    }
+    async function awc() {
+      let a = [], m = [];
+      const e = {}, order = [P, ...[...WANT].filter(x => x !== P).sort()];
+      for (let n = 0; n < order.length; n++) {
+        const i = order[n], r = await g2(W + 'airport?ids=' + i + '&format=json', n === 0 ? 2 : 1);
+        if (Array.isArray(r) && r.length) {
+          a = r;
+          const mm = await g2(W + 'metar?ids=' + i + '&format=json&hours=2');
+          if (Array.isArray(mm)) m = mm; else e.metar = gt(mm, '_err');
+          break;
+        }
+        if (n === 0 && isDict(r)) e.apt = gt(r, '_err');
+      }
+      return [a.map(r => pick(r, ['icaoId', 'name', 'elev', 'lat', 'lon', 'magdec', 'runways'])).slice(0, 1),
+        m.map(r => pick(r, ['icaoId', 'obsTime', 'temp', 'dewp', 'wdir', 'wspd', 'wgst', 'visib', 'altim', 'clouds', 'fltCat', 'rawOb', 'elev'])), e];
+    }
+    async function rwe() {
+      const o = [];
+      for (const w of [...WANT].sort()) {
+        for (const s of (await oaDetail(w))[1]) {
+          const f = s.split('|'), pair = f[0] + '/' + f[1];
+          f[0] && o.push({ id: f[0], pair, lat: f[2], lon: f[3], elev: f[4], hdgT: f[5], dthr: f[6], len: f[12], wid: f[13], surf: f[14], lit: f[15] });
+          f[1] && o.push({ id: f[1], pair, lat: f[7], lon: f[8], elev: f[9], hdgT: f[10], dthr: f[11], len: f[12], wid: f[13], surf: f[14], lit: f[15] });
+        }
+      }
+      return o;
+    }
+    if (P) {
+      const [fp, fa, fr] = await Promise.allSettled([plates(), awc(), rwe()]);
+      if (fp.status === 'fulfilled') out.plates = fp.value; else { out.plates = null; out.err.plates = clip(msg(fp.reason), 200); }
+      if (fa.status === 'fulfilled') { [out.apt, out.metar] = fa.value; Object.assign(out.err, fa.value[2]); }
+      else { out.apt = []; out.metar = []; out.err.apt = clip(msg(fa.reason), 150); }
+      if (fr.status === 'fulfilled') out.rwe = fr.value; else { out.rwe = []; out.err.rwe = clip(msg(fr.reason), 150); }
+      if (out.err.plates && out.err.apt && !out.rwe.length) throw { code: 'wx_failed', message: 'plates and aviationweather.gov could not be reached (' + out.err.apt + ')' };
+    }
+    return out;
+  }
+
+  /* ---------- the main weather call: ids tafIds office fcIds winds-aloft icing-airport N ---------- */
+  const MK = ['icaoId', 'name', 'obsTime', 'reportTime', 'temp', 'dewp', 'wdir', 'wspd', 'wgst', 'visib', 'altim', 'clouds', 'fltCat', 'rawOb', 'elev', 'lat', 'lon', 'wxString'];
+  const FK = ['timeFrom', 'timeTo', 'fcstChange', 'probability', 'wdir', 'wspd', 'wgst', 'visib', 'clouds', 'wxString'];
+  const AK = ['icaoId', 'name', 'elev', 'lat', 'lon', 'magdec', 'runways'];
+  const tafRec = r => ({ id: gt(r, 'icaoId'), raw: gt(r, 'rawTAF'), issue: gt(r, 'issueTime'), f: (r.fcsts || []).map(f => pick(f, FK)) });
+  const SPCR = ['TSTM', 'MRGL', 'SLGT', 'ENH', 'MDT', 'HIGH'];
+  function inpoly(lat, lon, poly) {
+    let c = false;
+    const n = poly.length;
+    for (let i = 0; i < n; i++) {
+      const p = poly[i], q = poly[(i - 1 + n) % n], y1 = pyFloat(p.lat), x1 = pyFloat(p.lon), y2 = pyFloat(q.lat), x2 = pyFloat(q.lon);
+      if ((y1 > lat) !== (y2 > lat) && lon < (x2 - x1) * (lat - y1) / ((y2 - y1) || 1e-9) + x1) c = !c;
+    }
+    return c;
+  }
+  function inring(lat, lon, ring) {
+    let c = false;
+    const n = ring.length;
+    for (let i = 0; i < n; i++) {
+      const x1 = ring[i][0], y1 = ring[i][1], q = ring[(i - 1 + n) % n], x2 = q[0], y2 = q[1];
+      if ((y1 > lat) !== (y2 > lat) && lon < (x2 - x1) * (lat - y1) / ((y2 - y1) || 1e-9) + x1) c = !c;
+    }
+    return c;
+  }
+  function gjIn(lat, lon, geom) {
+    const t = geom.type, cs = geom.coordinates || [];
+    for (const poly of t === 'MultiPolygon' ? cs : t === 'Polygon' ? [cs] : [])
+      if (poly && poly.length && inring(lat, lon, poly[0]) && !poly.slice(1).some(h => inring(lat, lon, h))) return true;
+    return false;
+  }
+  function spcLab(la, lo, j) {
+    let best = null;
+    for (const f of j.features || []) {
+      const lab = (f.properties || {}).LABEL;
+      if (SPCR.includes(lab) && (best === null || SPCR.indexOf(lab) > SPCR.indexOf(best)) && gjIn(la, lo, f.geometry || {})) best = lab;
+    }
+    return best;
+  }
+  const hitsOf = (pts, co) => { try { return [...pts].filter(([, [la, lo]]) => inpoly(la, lo, co)).map(([i]) => i); } catch (e) { return []; } };
+
+  async function cvday(ids, pts) {
+    ids = ids.filter(i => pts.has(i));
+    if (!ids.length) return {};
+    const CVL = [975, 950, 925, 900, 850, 800, 750, 700];
+    const v = 'cloud_cover_low,visibility,' + CVL.flatMap(l => ['relative_humidity', 'geopotential_height'].map(k => k + '_' + l + 'hPa')).join(',');
+    let o = await g('https://api.open-meteo.com/v1/gfs?latitude=' + ids.map(i => pyFloat(pts.get(i)[0]).toFixed(4)).join(',') + '&longitude=' + ids.map(i => pyFloat(pts.get(i)[1]).toFixed(4)).join(',') + '&hourly=' + v + '&timezone=auto&forecast_days=8', 30);
+    if (!Array.isArray(o)) {
+      if (o._err || o.reason) return { _err: clip(o._err || o.reason, 150) };
+      o = [o];
+    }
+    const res = {};
+    for (let n = 0; n < Math.min(ids.length, o.length); n++) {
+      const loc = o[n], h = loc.hourly || {}, el = loc.elevation || 0, days = {};
+      const col = (k, j) => { const a = h[k]; if (!a || !a.length) return null; if (j >= a.length) throw new Error('list index out of range'); return a[j]; };
+      (h.time || []).forEach((tm, j) => {
+        const hr = parseInt(tm.slice(11, 13), 10);
+        if (hr < 7 || hr > 18) return;
+        const lc = col('cloud_cover_low', j), vis = col('visibility', j);
+        let cig = null;
+        if (lc !== null && lc >= 70) {
+          for (const l of CVL) {
+            const z = col('geopotential_height_' + l + 'hPa', j), rh = col('relative_humidity_' + l + 'hPa', j);
+            if (z === null || rh === null || z <= el + 30) continue;
+            if (rh >= 95) { cig = (z - el) * 3.28084; break; }
+          }
+        }
+        const vs = vis === null ? null : vis / 1609.34;
+        const c = (cig !== null && cig < 500) || (vs !== null && vs < 1) ? 'LIFR' : (cig !== null && cig < 1000) || (vs !== null && vs < 3) ? 'IFR'
+          : (cig !== null && cig <= 3000) || (vs !== null && vs <= 5) ? 'MVFR' : 'VFR';
+        const d = days[tm.slice(0, 10)] || (days[tm.slice(0, 10)] = { n: 0, VFR: 0, MVFR: 0, IFR: 0, LIFR: 0, cig: null, vis: null });
+        d.n++; d[c]++;
+        if (cig !== null) d.cig = d.cig === null ? pyRound(cig) : Math.min(d.cig, pyRound(cig));
+        if (vs !== null) d.vis = d.vis === null ? pyRound(vs, 1) : Math.min(d.vis, pyRound(vs, 1));
+      });
+      res[ids[n]] = days;
+    }
+    return res;
+  }
+
+  async function oaStops(a, b) {
+    const { rows } = await apts();
+    const [la1, lo1, la2, lo2] = [a[0], a[1], b[0], b[1]].map(rad);
+    const brg = (p1, l1, p2, l2) => Math.atan2(Math.sin(l2 - l1) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(l2 - l1));
+    const d12 = hav(la1, lo1, la2, lo2), t12 = brg(la1, lo1, la2, lo2), out = [];
+    const MIL = /Army|Air Force|AFB|Naval|Marine Corps|Air National Guard|Air Reserve|Joint Base/;
+    for (const r of rows) {
+      if (!r.rw || !['small_airport', 'medium_airport', 'large_airport'].includes(r.type) || !['US', 'CA'].includes(r.country)) continue;
+      if (MIL.test(r.name || '')) continue;
+      const lat = pyFloat(r.latS), lon = pyFloat(r.lonS), p = rad(lat), l = rad(lon), d13 = hav(la1, lo1, p, l);
+      if (d13 > d12) continue;
+      const ang = brg(la1, lo1, p, l) - t12;
+      if (Math.cos(ang) <= 0) continue;
+      const xt = Math.asin(Math.sin(d13) * Math.sin(ang));
+      if (Math.abs(xt) * 3440 > 25) continue;
+      const at = Math.acos(clamp1(Math.cos(d13) / Math.cos(xt)));
+      if (!(0.3 * d12 <= at && at <= 0.75 * d12)) continue;
+      out.push({ id: r.icao || (r.country === 'US' ? r.local : '') || r.gps || r.ident, name: r.name, city: r.city, region: r.region, type: r.type, rwy: r.rw,
+        along: pyRound(at * 3440), off: pyRound(Math.abs(xt) * 3440, 1), lat, lon });
+    }
+    const key = x => Math.abs(x.along - d12 * 3440 * 0.55) / 40 + x.off / 5 - (x.type !== 'small_airport' ? 1 : 0);
+    out.sort((x, y) => key(x) - key(y));
+    return out.slice(0, 8);
+  }
+
+  async function cmdMain(av) {
+    const L = av.length + 1, arg = k => (av[k - 1] === undefined ? '' : String(av[k - 1]));
+    const idl = s => s.split(',').filter(x => ID.test(x));
+    const A = idl(arg(1)).slice(0, 12), T = idl(arg(2)).slice(0, 12), F = idl(L > 4 ? arg(4) : arg(1)).slice(0, 8);
+    let O = L > 3 && /^[A-Z]{3}$/.test(arg(3)) ? arg(3) : L > 3 && arg(3) === '-' ? '' : 'CLE';
+    const PF = L > 6 && ID.test(arg(6)) ? arg(6) : '', NT = L > 7 && arg(7) === 'N';
+    const ids = A.join(','), tids = T.join(',');
+    const SPCP = Promise.all([1, 2, 3].map(d => gc('https://www.spc.noaa.gov/products/outlook/day' + d + 'otlk_cat.nolyr.geojson', 900000, 20).then(j => [d, j])));
+    const [m, t, ap, sg, ga, afd0] = await Promise.all([
+      g(W + 'metar?ids=' + ids + '&format=json&hours=3'),
+      g(W + 'taf?ids=' + tids + '&format=json'),
+      g(W + 'airport?ids=' + ids + '&format=json'),
+      gc(W + 'airsigmet?format=json', 300000),
+      gc(W + 'gairmet?format=json', 300000),
+      O ? g('https://api.weather.gov/products/types/AFD/locations/' + O) : null]);
+    let afdl = afd0;
+    if (A.length && isDict(m) && m._err !== undefined && isDict(t) && t._err !== undefined && isDict(ap) && ap._err !== undefined)
+      throw { code: 'wx_failed', message: 'aviationweather.gov could not be reached (' + m._err + ')' };
+    const out = { ok: 1 };
+    out.metar = (Array.isArray(m) ? m : []).map(r => pick(r, MK));
+    out.taf = (Array.isArray(t) ? t : []).map(tafRec);
+    out.apt = (Array.isArray(ap) ? ap : []).map(r => pick(r, AK));
+    out.err = {};
+    for (const [k, v] of [['metar', m], ['taf', t], ['apt', ap], ['sigmet', sg], ['gairmet', ga], ['afd', afdl]]) if (isDict(v) && '_err' in v) out.err[k] = v._err;
+    const pts = new Map();
+    for (const r of [...out.metar, ...out.apt]) if (r.lat != null) pts.set(r.icaoId, [r.lat, r.lon]);
+    if (PF) {
+      try {
+        const inf = (await oaInfo(PF)) || { id: PF };
+        if (!pts.has(PF) && inf.lat != null) pts.set(PF, [inf.lat, inf.lon]);
+        try { inf.freq = await oaFreq(PF); } catch (e) { inf.freq_err = clip(msg(e), 100); }
+        out.here = inf;
+      } catch (e) { out.here = { id: PF, _err: clip(msg(e), 100) }; }
+    }
+    if (!O && pts.has(PF)) {
+      const [la, lo] = pts.get(PF).map(pyFloat);
+      const pp = await g('https://api.weather.gov/points/' + la.toFixed(4) + ',' + lo.toFixed(4));
+      O = (isDict(pp) && isDict(pp.properties) && pp.properties.cwa) || '';
+      if (O) afdl = await g('https://api.weather.gov/products/types/AFD/locations/' + O);
+      else out.err.afd = gt(pp, '_err') || 'no NWS office for ' + PF;
+    }
+    if (NT && pts.has(PF) && !out.taf.some(r => r.id === PF)) {
+      try {
+        const [la, lo] = pts.get(PF).map(pyFloat);
+        const bb = await g(W + 'taf?bbox=' + (la - 1.6).toFixed(2) + ',' + (lo - 2.2).toFixed(2) + ',' + (la + 1.6).toFixed(2) + ',' + (lo + 2.2).toFixed(2) + '&format=json');
+        const bid = new Map();
+        for (const r of Array.isArray(bb) ? bb : []) {
+          const i = r.icaoId;
+          if (!i || r.lat == null || !(r.fcsts && r.fcsts.length)) continue;
+          if (!bid.has(i) || (r.issueTime || '') > (bid.get(i).issueTime || '')) bid.set(i, r);
+        }
+        let best = null;
+        for (const r of bid.values()) { const d = acosNm(la, lo, pyFloat(r.lat), pyFloat(r.lon)); if (best === null || d < best[0]) best = [d, r]; }
+        if (isDict(bb) && bb._err) out.err.tafnear = bb._err;
+        if (best && best[0] <= 100) { const r = best[1]; out.taf.push(tafRec(r)); out.tafnear = { [PF]: [gt(r, 'icaoId'), pyRound(best[0])] }; }
+      } catch (e) { out.err.tafnear = clip(msg(e), 100); }
+    }
+    const hz = [];
+    for (const s of Array.isArray(sg) ? sg : []) {
+      const co = s.coords || [];
+      if (co.length < 3) continue;
+      const hit = hitsOf(pts, co);
+      if (hit.length) hz.push({ kind: gt(s, 'airSigmetType'), hazard: gt(s, 'hazard'), sev: gt(s, 'severity'), from: gt(s, 'validTimeFrom'), to: gt(s, 'validTimeTo'),
+        top: gt(s, 'altitudeHi1'), base: gt(s, 'altitudeLow1'), raw: (s.rawAirSigmet || '').slice(0, 600), at: hit });
+    }
+    for (const s of Array.isArray(ga) ? ga : []) {
+      const co = s.coords || [];
+      if (co.length < 3) continue;
+      const hit = hitsOf(pts, co);
+      if (hit.length && !['FZLVL', 'M_FZLVL'].includes(s.hazard)) hz.push({ kind: 'G-AIRMET', hazard: gt(s, 'hazard'), sev: gt(s, 'severity'), valid: gt(s, 'validTime'),
+        fh: gt(s, 'forecastHour'), top: gt(s, 'top'), base: gt(s, 'base'), due: gt(s, 'dueTo'), at: hit });
+    }
+    out.hz = hz;
+    // SPC convective outlook, days 1-3: category at each airport point
+    const SPCF = await SPCP, sp = [];
+    for (const [d, j] of SPCF) {
+      if (!isDict(j) || j._err || !('features' in j)) { sp.push({ day: d, _err: (isDict(j) ? j._err : null) || 'no data' }); continue; }
+      const pr = j.features.map(f => f.properties || {}), at = {};
+      for (const [i, [la, lo]] of pts) { try { const lb = spcLab(pyFloat(la), pyFloat(lo), j); if (lb) at[i] = lb; } catch (e) { /* skip */ } }
+      sp.push({ day: d, valid: firstTruthy(pr, 'VALID'), exp: firstTruthy(pr, 'EXPIRE'), at });
+    }
+    out.spc = sp;
+    try {
+      if (!O) throw new Error('no NWS office');
+      const gr = isDict(afdl) ? afdl['@graph'] : undefined;
+      if (gr === undefined) throw new Error("'@graph'");
+      if (!gr.length) throw new Error('list index out of range');
+      const a = await g(gr[0]['@id']), tx = (isDict(a) && a.productText) || '', sec = {};
+      for (const name of ['SYNOPSIS', 'NEAR TERM', 'SHORT TERM', 'LONG TERM', 'AVIATION', 'KEY MESSAGES', 'WHAT HAS CHANGED']) {
+        const mm = new RegExp('\\n\\.' + name + '[^\\n]*\\n([\\s\\S]*?)(?=\\n\\.[A-Z][A-Z /]+\\.\\.\\.|\\n&&|$)').exec(tx);
+        if (mm) sec[name] = mm[1].replace(/[ \t]+/g, ' ').trim().slice(0, 2500);
+      }
+      out.afd = { office: O, issued: gt(a, 'issuanceTime'), sec };
+    } catch (e) { out.afd = { office: O, _err: clip(msg(e), 100) }; }
+    async function fc(i) {
+      const [la, lo] = pts.get(i);
+      const p = await g('https://api.weather.gov/points/' + pyFloat(la).toFixed(4) + ',' + pyFloat(lo).toFixed(4));
+      const u = isDict(p) && isDict(p.properties) ? p.properties.forecast : null;
+      if (!u) return [i, { _err: isDict(p) && p._err !== undefined ? p._err : 'no forecast url' }];
+      const f = await g(u, 15), ps = (isDict(f) && isDict(f.properties) && f.properties.periods) || [];
+      return [i, ps.length ? { p: ps.map(q => ({ n: gt(q, 'name'), s: gt(q, 'startTime'), d: gt(q, 'isDaytime'), t: gt(q, 'temperature'), w: gt(q, 'windSpeed'), wd: gt(q, 'windDirection'),
+        f: gt(q, 'shortForecast'), pop: gt(q.probabilityOfPrecipitation || {}, 'value') })) } : { _err: isDict(f) && f._err !== undefined ? f._err : 'no periods' }];
+    }
+    out.fc = Object.fromEntries(await Promise.all(F.filter(i => pts.has(i)).map(i => fc(i).catch(e => [i, { _err: clip(msg(e), 120) }]))));
+    try { out.cv = await cvday(F, pts); } catch (e) { out.cv = { _err: clip(msg(e), 150) }; }
+
+    // winds aloft along FROM,TO at YYYY-MM-DDTHH (UTC) + best-altitude advisor inputs
+    const WA = (L > 5 ? arg(5) : '-').split(',');
+    if (WA.length === 3 && ID.test(WA[0]) && ID.test(WA[1]) && /^\d{4}-\d{2}-\d{2}T\d{2}$/.test(WA[2])) {
+      try {
+        for (const i of WA.slice(0, 2)) if (!pts.has(i)) { try { const p = await oaPos(i); if (p) pts.set(i, p); } catch (e) { /* no position */ } }
+        if (!pts.has(WA[0]) || !pts.has(WA[1])) throw new Error('no position for ' + (!pts.has(WA[0]) ? WA[0] : WA[1]));
+        const a = pts.get(WA[0]).map(pyFloat), b = pts.get(WA[1]).map(pyFloat);
+        const [la1, lo1, la2, lo2] = [a[0], a[1], b[0], b[1]].map(rad), dd = hav(la1, lo1, la2, lo2);
+        const ip = f => {
+          if (dd < 1e-6) return a;
+          const A_ = Math.sin((1 - f) * dd) / Math.sin(dd), B_ = Math.sin(f * dd) / Math.sin(dd);
+          const x = A_ * Math.cos(la1) * Math.cos(lo1) + B_ * Math.cos(la2) * Math.cos(lo2), y = A_ * Math.cos(la1) * Math.sin(lo1) + B_ * Math.cos(la2) * Math.sin(lo2), z = A_ * Math.sin(la1) + B_ * Math.sin(la2);
+          return [pyRound(deg(Math.atan2(z, Math.hypot(x, y))), 3), pyRound(deg(Math.atan2(y, x)), 3)];
+        };
+        const P = (dd * 3440 > 60 ? [0.1, 0.3, 0.5, 0.7, 0.9] : [0.2, 0.5, 0.8]).map(ip);
+        const LV = [925, 900, 850, 800, 750, 700, 650, 600, 550, 500];
+        const v = LV.flatMap(l => ['wind_speed', 'wind_direction', 'temperature', 'geopotential_height', 'relative_humidity'].map(k => k + '_' + l + 'hPa')).join(',');
+        const u = 'https://api.open-meteo.com/v1/gfs?latitude=' + P.map(q => pyStrF(q[0])).join(',') + '&longitude=' + P.map(q => pyStrF(q[1])).join(',') + '&hourly=' + v
+          + '&wind_speed_unit=kn&timezone=GMT&start_hour=' + WA[2] + ':00&end_hour=' + WA[2] + ':00';
+        const rr = await http(u, 20);
+        if (rr.status >= 400) { let reason = ''; try { reason = (JSON.parse(rr.body || '{}') || {}).reason || ''; } catch (e) { reason = ''; } throw new Error(clip(reason || httpErr(rr), 150)); }
+        let om = pyLoads(rr.body);
+        om = Array.isArray(om) ? om : [om];
+        const hv = k => om.map(q => { const h = q.hourly || {}, arr = k in h ? h[k] : [null]; if (!arr || !arr.length) throw new Error('list index out of range'); return arr[0]; });
+        out.wa = { hour: WA[2], pts: P, lv: LV.map(l => ({ p: l, d: hv('wind_direction_' + l + 'hPa'), s: hv('wind_speed_' + l + 'hPa'), t: hv('temperature_' + l + 'hPa'), z: hv('geopotential_height_' + l + 'hPa'), rh: hv('relative_humidity_' + l + 'hPa') })) };
+        try {
+          let tz = await g('https://api.open-meteo.com/v1/forecast?latitude=' + a[0].toFixed(4) + ',' + b[0].toFixed(4) + '&longitude=' + a[1].toFixed(4) + ',' + b[1].toFixed(4) + '&timezone=auto&current=temperature_2m');
+          tz = Array.isArray(tz) ? tz : [tz];
+          out.wa.tz = tz.map(q => ({ tz: gt(q, 'timezone'), abbr: gt(q, 'timezone_abbreviation'), off: gt(q, 'utc_offset_seconds') }));
+        } catch (e) { out.wa.tz_err = clip(msg(e), 100); }
+        try { const fr = {}; for (const i of WA.slice(0, 2)) fr[i] = await oaFreq(i); out.wa.freq = fr; } catch (e) { out.wa.freq_err = clip(msg(e), 100); }
+        let ln;
+        try {
+          const N = 33, tp = [];
+          ln = [];
+          for (let k = 0; k < N; k++) ln.push(ip(k / (N - 1)));
+          ln.forEach(([la_, lo_], k) => {
+            const q = k < N - 1 ? ln[Math.min(k + 1, N - 1)] : ln[k], o = k > 0 ? ln[k - 1] : ln[k];
+            const th = q[0] !== o[0] || q[1] !== o[1] ? Math.atan2(rad(q[1] - o[1]) * Math.cos(rad(la_)), rad(q[0] - o[0])) : 0;
+            for (const sgn of [-1, 0, 1]) tp.push([la_ + sgn * (-Math.sin(th)) * 5 / 60, lo_ + sgn * Math.cos(th) * 5 / 60 / Math.max(0.2, Math.cos(rad(la_)))]);
+          });
+          const ev = await g('https://api.open-meteo.com/v1/elevation?latitude=' + tp.map(q => q[0].toFixed(4)).join(',') + '&longitude=' + tp.map(q => q[1].toFixed(4)).join(','), 20);
+          const el = isDict(ev) ? (ev.elevation || []).filter(e => e != null) : [];
+          if (el.length) out.wa.terrain = { max_ft: pyRound(Math.max(...el) * 3.28084), min_ft: pyRound(Math.min(...el) * 3.28084), n: el.length };
+          else if (isDict(ev) && ev._err) out.wa.terrain = { _err: ev._err };
+        } catch (e) { out.wa.terrain = { _err: clip(msg(e), 100) }; }
+        try {
+          const RP = [a, ...P, b], rh = [], seen = new Set();
+          for (const s_ of Array.isArray(sg) ? sg : []) {
+            const co = s_.coords || [];
+            if (co.length >= 3 && RP.some(q => inpoly(q[0], q[1], co))) {
+              const k_ = JSON.stringify([gt(s_, 'airSigmetType'), gt(s_, 'hazard'), gt(s_, 'altitudeLow1'), gt(s_, 'altitudeHi1')]);
+              if (!seen.has(k_)) { seen.add(k_); rh.push({ kind: gt(s_, 'airSigmetType'), hazard: gt(s_, 'hazard'), sev: gt(s_, 'severity'), base: gt(s_, 'altitudeLow1'), top: gt(s_, 'altitudeHi1'), from: gt(s_, 'validTimeFrom'), to: gt(s_, 'validTimeTo') }); }
+            }
+          }
+          for (const s_ of Array.isArray(ga) ? ga : []) {
+            const co = s_.coords || [];
+            if (co.length >= 3 && !['FZLVL', 'M_FZLVL'].includes(s_.hazard) && RP.some(q => inpoly(q[0], q[1], co))) {
+              const k_ = JSON.stringify(['G-AIRMET', gt(s_, 'hazard'), gt(s_, 'base'), gt(s_, 'top'), gt(s_, 'forecastHour')]);
+              if (!seen.has(k_)) { seen.add(k_); rh.push({ kind: 'G-AIRMET', hazard: gt(s_, 'hazard'), sev: gt(s_, 'severity'), base: gt(s_, 'base'), top: gt(s_, 'top'), fh: gt(s_, 'forecastHour'), valid: gt(s_, 'validTime') }); }
+            }
+          }
+          out.wa.hz = rh;
+        } catch (e) { out.wa.hz_err = clip(msg(e), 100); }
+        try {
+          if (!ln) throw new Error("name 'ln' is not defined");
+          const las = [a[0], b[0]], los = [a[1], b[1]];
+          const pp = await g(W + 'pirep?bbox=' + (Math.min(...las) - 0.9).toFixed(2) + ',' + (Math.min(...los) - 1.2).toFixed(2) + ',' + (Math.max(...las) + 0.9).toFixed(2) + ',' + (Math.max(...los) + 1.2).toFixed(2) + '&age=3&format=json');
+          const R = [];
+          for (const q of Array.isArray(pp) ? pp : []) {
+            if (q.lat == null || !((q.tbInt1 || 'NEG') !== 'NEG' || !['NEG', ''].includes(q.icgInt1 || 'NEG'))) continue;
+            const ql = pyFloat(q.lat), qo = pyFloat(q.lon);
+            const dn = Math.min(...ln.map(z => 3440.065 * Math.acos(clamp1(Math.sin(rad(ql)) * Math.sin(rad(z[0])) + Math.cos(rad(ql)) * Math.cos(rad(z[0])) * Math.cos(rad(z[1] - qo))))));
+            if (dn <= 50) R.push({ t: gt(q, 'obsTime'), fl: gt(q, 'fltLvl'), tb: gt(q, 'tbInt1'), tbB: gt(q, 'tbBas1'), tbT: gt(q, 'tbTop1'), ice: gt(q, 'icgInt1'), iceB: gt(q, 'icgBas1'), iceT: gt(q, 'icgTop1'), ac: gt(q, 'acType'), nm: pyRound(dn) });
+          }
+          out.wa.pirep = R.sort((x, y) => (y.t || 0) - (x.t || 0)).slice(0, 20);
+          if (isDict(pp) && pp._err) out.wa.pirep_err = pp._err;
+        } catch (e) { out.wa.pirep_err = clip(msg(e), 100); }
+        try {
+          if (!ln) throw new Error("name 'ln' is not defined");
+          out.wa.spc = [];
+          for (const [d, j] of SPCF) {
+            if (!isDict(j) || !('features' in j)) continue;
+            const labs = ln.filter((_, k) => k % 4 === 0).concat([ln[ln.length - 1]]).map(q => spcLab(q[0], q[1], j)).filter(Boolean);
+            const pr = j.features.map(f => f.properties || {});
+            out.wa.spc.push({ day: d, valid: firstTruthy(pr, 'VALID'), exp: firstTruthy(pr, 'EXPIRE'), lab: labs.length ? labs.reduce((mx, x) => (SPCR.indexOf(x) > SPCR.indexOf(mx) ? x : mx)) : null });
+          }
+        } catch (e) { out.wa.spc_err = clip(msg(e), 100); }
+        if (dd * 3440 > 250) { try { out.wa.stops = await oaStops(a, b); } catch (e) { out.wa.stops_err = clip(msg(e), 100); } }
+      } catch (e) { out.wa = { _err: clip(msg(e), 150) }; }
+    }
+
+    // icing profile + Live weather area picture for PF
+    if (PF) {
+      try {
+        if (!pts.has(PF)) throw new Error('no position for ' + PF);
+        const [la, lo] = pts.get(PF).map(pyFloat), hr = new Date().toISOString().slice(0, 13) + ':00';
+        const L2 = [975, 950, 925, 900, 850, 800, 750, 700, 650, 600, 550, 500, 450, 400];
+        const v2 = L2.flatMap(l => ['temperature', 'relative_humidity', 'geopotential_height'].map(k => k + '_' + l + 'hPa')).join(',');
+        const bbox = (la - 1.7).toFixed(2) + ',' + (lo - 2.3).toFixed(2) + ',' + (la + 1.7).toFixed(2) + ',' + (lo + 2.3).toFixed(2);
+        const [o, pr, ar] = await Promise.all([
+          g('https://api.open-meteo.com/v1/gfs?latitude=' + la.toFixed(4) + '&longitude=' + lo.toFixed(4) + '&hourly=' + v2 + ',temperature_2m,freezing_level_height&timezone=GMT&start_hour=' + hr + '&end_hour=' + hr, 30),
+          g(W + 'pirep?bbox=' + bbox + '&age=3&format=json'),
+          g(W + 'metar?bbox=' + bbox + '&format=json')]);
+        try {
+          const now = Date.now() / 1000, best = new Map();
+          for (const q of Array.isArray(ar) ? ar : []) {
+            const i = q.icaoId;
+            if (!i || q.lat == null || (q.obsTime || 0) < now - 7200) continue;
+            if (!best.has(i) || (q.obsTime || 0) > (best.get(i).obsTime || 0)) best.set(i, q);
+          }
+          const Ls = [];
+          for (const q of best.values()) {
+            const ql = pyFloat(q.lat), qo = pyFloat(q.lon), d = acosNm(la, lo, ql, qo), b = brgTo(la, lo, ql, qo);
+            if (d <= 100) Ls.push([d, b, q]);
+          }
+          Ls.sort((x, y) => x[0] - y[0]);
+          const cnt = { VFR: 0, MVFR: 0, IFR: 0, LIFR: 0 };
+          for (const [, , q] of Ls) if (Object.prototype.hasOwnProperty.call(cnt, q.fltCat)) cnt[q.fltCat]++;
+          const oth = Ls.filter(([, , q]) => q.icaoId !== PF);
+          out.area = { id: PF, r: 100, n: cnt.VFR + cnt.MVFR + cnt.IFR + cnt.LIFR, ...cnt, st: oth.map(([d, b, q]) => [gt(q, 'icaoId'), pyRound(d), pyRound(b), gt(q, 'fltCat')]),
+            near: oth.slice(0, 8).map(([d, b, q]) => ({ id: gt(q, 'icaoId'), nm: pyRound(d), brg: pyRound(b), cat: gt(q, 'fltCat'), obs: gt(q, 'obsTime'), wdir: gt(q, 'wdir'), wspd: gt(q, 'wspd'), wgst: gt(q, 'wgst'), name: gt(q, 'name') })) };
+          if (isDict(ar) && ar._err) out.err.area = ar._err;
+        } catch (e) { out.err.area = clip(msg(e), 100); }
+        const hh = (isDict(o) && o.hourly) || {}, f1 = k => (hh[k] && hh[k].length ? hh[k][0] : null);
+        out.prof = { id: PF, hour: hr, fzl: f1('freezing_level_height'), t2m: f1('temperature_2m'),
+          lv: L2.map(l => ({ p: l, t: f1('temperature_' + l + 'hPa'), rh: f1('relative_humidity_' + l + 'hPa'), z: f1('geopotential_height_' + l + 'hPa') })),
+          _err: (isDict(o) && (o._err || o.reason)) || null };
+        out.pirep = (Array.isArray(pr) ? pr : []).filter(q => q.icgInt1).map(q => pick(q, ['obsTime', 'lat', 'lon', 'fltLvl', 'acType', 'icgInt1', 'icgType1', 'icgBas1', 'icgTop1', 'icgInt2', 'icgType2', 'icgBas2', 'icgTop2', 'temp']));
+        if (isDict(pr) && pr._err) out.err.pirep = pr._err;
+      } catch (e) { out.prof = { _err: clip(msg(e), 150) }; }
+    }
+    return out;
+  }
+
+  /* ---------- entry point: 10-min result cache per argument list, like the Composio path ---------- */
+  function run(a) {
+    const c = a[0];
+    if (a.length > 1 && c === 'FIND') return cmdFind(a[1]);
+    if (a.length > 2 && c === 'NEAR') return cmdNear(a[1], a[2]);
+    if (a.length > 1 && c === 'RELAY') return cmdRelay(a[1]);
+    if (a.length > 2 && c === 'TRAF') return cmdTraf(a[1], a[2]);
+    if (a.length > 1 && c === 'PLATES') return cmdPlates(a[1]);
+    return cmdMain(a);
+  }
+  const RES = new Map(), FLY = new Map();
+  const give = j => { const d = JSON.parse(j.json); d.at = j.at; return d; };
+  async function wxjs(args, opt) {
+    const a = (args || []).map(String), key = a.join(' '), now = Date.now(), refresh = !!(opt && opt.refresh);
+    for (const [k, v] of RES) if (now - v.at > 3600000) RES.delete(k);
+    const hit = RES.get(key);
+    if (!refresh && hit && now - hit.at < cfg.ttl) return give(hit);
+    if (FLY.has(key)) return give(await FLY.get(key));
+    const p = (async () => { const d = await run(a), j = { at: Date.now(), json: JSON.stringify(d) }; RES.set(key, j); return j; })();
+    FLY.set(key, p);
+    try { return give(await p); } finally { FLY.delete(key); }
+  }
+  wxjs.cfg = cfg;
+  wxjs.clear = () => { RES.clear(); GC.clear(); DC.clear(); LIVE.clear(); APT = null; };
+  root.wxjs = wxjs;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
 <script type="text/plain" id="wxpy"># N224LW Flight Desk weather fetch. Runs in the Composio remote sandbox, called by the app.
 # args: METAR/airport ids, TAF ids, NWS office (AFD), 7-day forecast ids ("-" = none), winds-aloft route FROM,TO,YYYY-MM-DDTHH (UTC) or "-",
 # icing-profile airport (GFS freezing level/temp/RH by altitude + icing PIREPs within 100 nm, 3 h, + OurAirports elevation/frequencies) or "-",
@@ -851,7 +1636,7 @@ const proxyOf=id=>S.proxy[id]||(W&&W.tafnear&&W.tafnear[id]?W.tafnear[id][0]:'')
 function findStdout(x,dp=0){if(x==null||dp>6)return null;if(typeof x==='string'){const t=x.trim();if(t.startsWith('{"ok"'))return t;try{return findStdout(JSON.parse(t),dp+1)}catch(e){return null}}
   if(typeof x==='object'){if(typeof x.stdout==='string'&&x.stdout.trim().startsWith('{'))return x.stdout;for(const k of Object.keys(x)){const v=findStdout(x[k],dp+1);if(v)return v}}return null}
 function findStderr(x,dp=0){if(!x||typeof x!=='object'||dp>6)return '';if(typeof x.stderr==='string'&&x.stderr)return x.stderr;for(const k of Object.keys(x)){const v=findStderr(x[k],dp+1);if(v)return v}return ''}
-async function runWx(args,refresh){if(refresh&&navigator.onLine===false)throw{code:'offline',message:'no internet connection, showing the last saved data'};const mcp=window.claude?await claude.use('mcp'):null;if(!mcp)throw{code:'no_mcp'};
+async function runWx(args,refresh){if(refresh&&navigator.onLine===false)throw{code:'offline',message:'no internet connection, showing the last saved data'};const mcp=window.claude?await claude.use('mcp'):null;if(!mcp){if(typeof wxjs!=='function')throw{code:'no_mcp'};const d=await wxjs(args,{refresh});d.at=d.at||Date.now();return d}
   const command=`python3 - ${args.join(' ')} <<'PY'\n${WXPY}\nPY`;const cache={staleTime:600000,gcTime:3600000};if(refresh)cache.refresh=true;
   const call=()=>Promise.race([mcp.callTool('Composio','COMPOSIO_REMOTE_BASH_TOOL',{command},{cache}),new Promise((_,j)=>setTimeout(()=>j({code:'offline',message:'no answer in 60 s (connection lost?), showing the last saved data'}),60000))]);
   let r;try{r=await call()}catch(e){if(e&&e.retryable){await sleep(Math.min(e.retryAfterMs||1500,20000)+Math.random()*1500);r=await call()}else throw e}
@@ -902,7 +1687,7 @@ function index(d){if(Array.isArray(d.hz))d.hz=d.hz.filter(hzLow);if(Array.isArra
   const M={},T={},A={};for(const m of d.metar||[])(M[m.icaoId]??=[]).push(m);for(const k in M)M[k].sort((a,b)=>b.obsTime-a.obsTime);
   for(const t of d.taf||[])T[t.id]=t;for(const a of d.apt||[])A[a.icaoId]=a;d.at=d.at||Date.now();return{...d,M,T,A}}
 function errText(e){const c=e&&e.code;
-  if(c==='no_mcp')return'Live weather works in the Claude version of Flight Desk (claude.ai or the Claude app). This web copy has everything else.';
+  if(c==='no_mcp')return'Live weather comes through your Composio connector, which works when this page is open in Claude (claude.ai or the Claude app) while you are signed in.';
   if(c==='needs_reauth')return'Composio needs to be reconnected: claude.ai → Settings → Connectors → Composio.';
   if(c==='server_not_connected'||c==='server_not_found')return'Composio is not connected for this account. Add it in claude.ai → Settings → Connectors.';
   if(c==='selection_required')return'Pick which Composio connector this page should use when Claude asks, then tap Refresh.';
@@ -960,7 +1745,7 @@ const HZ={IFR:'IFR conditions',MT_OBSC:'Mountain obscuration',TURB:'Turbulence',
 const hzFor=ids=>{const seen=new Map();for(const h of (W&&W.hz)||[]){const at=h.at.filter(i=>ids.includes(i));if(!at.length)continue;const k=h.kind+'|'+h.hazard;const o=seen.get(k);if(o){o.at=[...new Set([...o.at,...at])];if(h.fh!=null)o.fh=Math.min(o.fh,h.fh)}else seen.set(k,{...h,at})}return[...seen.values()]};
 
 /* ---------- shared renderers ---------- */
-function wxProblem(){if(!WERR)return'';return`<div class="alert ${W?'':'bad'}"><b>${W?'Showing the last weather this device saved.':'No live weather.'}</b> ${esc(errText(WERR))}${WERR.code==='no_mcp'?` <a href="https://aviationweather.gov/data/metar/?ids=${esc(S.home)}&taf=1" target="_blank" rel="noopener">Open aviationweather.gov</a>.`:''}</div>`}
+function wxProblem(){if(!WERR)return'';return`<div class="alert ${W?'':'bad'}"><b>${W?'Showing the last weather this device saved.':'No live weather.'}</b> ${esc(errText(WERR))}${WERR.code==='no_mcp'||WERR.code==='wx_failed'?` <a href="https://aviationweather.gov/data/metar/?ids=${esc(S.home)}&taf=1" target="_blank" rel="noopener">Open aviationweather.gov</a>.`:''}</div>`}
 const para=t=>esc(t).split(/\n\s*\n/).map(x=>'<p style="margin:0 0 8px">'+x.replace(/\s*\n\s*/g,' ')+'</p>').join('');
 const chip=c=>`<span class="cat c-${esc(c||'UNK')}">${esc(c||'n/a')}</span>`;
 function tafBlock(id){const own=W&&W.T[id];const px=proxyOf(id);const t=own||(px&&W&&W.T[px]);const tn=W&&W.tafnear&&W.tafnear[id];
@@ -1253,17 +2038,17 @@ function liveBox(id){if(!W)return'';const m=(W.M[id]||[])[0],cur=catM(m);const T
   if(CO[cur]!=null&&T){const soon=T.main.filter(p=>p.timeTo>now&&p.timeFrom<now+43200);const end=Math.min(now+43200,...soon.map(p=>p.timeTo));
     const worse=soon.find(p=>p.timeFrom>now&&CO[p.cat]>CO[cur]),better=soon.find(p=>p.timeFrom>now&&CO[p.cat]<CO[cur]);
     const tw=T.temp.filter(p=>p.timeTo>now&&p.timeFrom<now+43200&&CO[p.cat]>CO[cur]);const at=p=>`${esc(fT(new Date(p.timeFrom*1000)))} (in ${esc(inH(p.timeFrom))})`;
-    if(worse){nAl++;it.push(`<div class="alert ${CO[worse.cat]>=2?'bad':''}"><b>Conditions deteriorating.</b> ${chip(cur)} now; the TAF${via} has ${chip(worse.cat)} from ${at(worse)}${worse.wxString?', '+esc(worse.wxString):''}.</div>`)}
+    if(worse){nAl++;it.push(`<div data-alj class="alert ${CO[worse.cat]>=2?'bad':''}"><b>Conditions deteriorating.</b> ${chip(cur)} now; the TAF${via} has ${chip(worse.cat)} from ${at(worse)}${worse.wxString?', '+esc(worse.wxString):''}.</div>`)}
     else if(better)it.push(tile('Improving','ok',`${chip(cur)} now; the TAF${via} has ${chip(better.cat)} from ${at(better)}.`));
     else it.push(tile('Steady','ok',`The TAF${via} keeps ${chip(cur)} through ${esc(fT(new Date(end*1000)))}.`));
-    if(tw.length){nAl++;const q=tw[0];it.push(`<div class="alert"><b>Temporary ${esc(q.cat)}.</b> ${esc(q.fcstChange||'PROB')}${q.probability?' '+esc(q.probability)+'%':''} ${chip(q.cat)} ${esc(fT(new Date(q.timeFrom*1000)))}–${esc(fT(new Date(q.timeTo*1000)))}${q.wxString?', '+esc(q.wxString):''}.</div>`)}
+    if(tw.length){nAl++;const q=tw[0];it.push(`<div data-alj class="alert"><b>Temporary ${esc(q.cat)}.</b> ${esc(q.fcstChange||'PROB')}${q.probability?' '+esc(q.probability)+'%':''} ${chip(q.cat)} ${esc(fT(new Date(q.timeFrom*1000)))}–${esc(fT(new Date(q.timeTo*1000)))}${q.wxString?', '+esc(q.wxString):''}.</div>`)}
     const fp=(tafAt(T.t,now)||{}).p;if(fp&&CO[fp.cat]!=null){const d=CO[fp.cat]-CO[cur];
-      if(d<0){nAl++;it.push(`<div class="alert bad"><b>Worse than forecast.</b> The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.</div>`)}
+      if(d<0){nAl++;it.push(`<div data-alj class="alert bad"><b>Worse than forecast.</b> The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.</div>`)}
       else it.push(tile(d?'Forecast running conservative':'Forecast on track',d?'warn':'ok',`The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.`))}}
   else it.push(`<p class="muted small" style="margin:0">${m?'No TAF for '+esc(id)+' or a nearby airport,':'No METAR for '+esc(id)+' in the last 3 hours,'} so there is no trend check.</p>`);
   const hz=hzFor([id]);nAl+=hz.length;
   {const sp=[1,2,3].map(d=>{const e=(W.spc||[]).find(x=>x.day===d);return e&&e.at&&e.at[id]?{d,lab:e.at[id],v:spcMs(e.valid)}:null}).filter(Boolean);
-   if(sp.length){nAl++;const dn=x=>x.d===1?'today':new Date(x.v+12*3600e3).toLocaleDateString([],{weekday:'long'});it.unshift(`<div class="alert ${sp.some(x=>spcLvl(x.lab)===2)?'bad':''}"><b>Thunderstorm outlook (SPC).</b> ${sp.map(x=>esc(dn(x))+': '+esc(SPCN[x.lab]||x.lab)).join('; ')}.</div>`)}}
+   if(sp.length){nAl++;const dn=x=>x.d===1?'today':new Date(x.v+12*3600e3).toLocaleDateString([],{weekday:'long'});it.unshift(`<div data-alj class="alert ${sp.some(x=>spcLvl(x.lab)===2)?'bad':''}"><b>Thunderstorm outlook (SPC).</b> ${sp.map(x=>esc(dn(x))+': '+esc(SPCN[x.lab]||x.lab)).join('; ')}.</div>`)}}
   const ms=[];const hist=ms.length>1?`<div class="lwi"><b>Last 3 hours at ${esc(id)}</b><div class="row" style="gap:6px 10px;margin-top:6px">${ms.map(x=>`<span class="small" style="white-space:nowrap">${esc(fT(new Date(x.obsTime*1000)))} ${chip(catM(x))}</span>`).join('')}</div></div>`:'';
   const A=W.area&&W.area.id===id?W.area:null;let area;
   if(!A)area=`<p class="muted small">${W.err&&W.err.area?'Could not load stations near '+esc(id)+' ('+esc(W.err.area)+').':'Stations near '+esc(id)+' load with the weather (tap Refresh).'}</p>`;
@@ -1273,11 +2058,20 @@ function liveBox(id){if(!W)return'';const m=(W.M[id]||[])[0],cur=catM(m);const T
   const ds=days(id),keys=ds?Object.keys(ds).sort().slice(0,7):[];
   const wk=keys.map(k=>{const ps=ds[k],dy=ps.find(p=>p.d),nt=ps.find(p=>!p.d),pp=dy||ps[0];const s=dayScore(ps),cc=cvL(id,k),lv=Math.max(s.lvl,cc?cc.lvl:0);const pop=Math.max(0,...ps.map(p=>p.pop||0));
     return`<div class="d7"><b>${esc(new Date(k+'T12:00:00').toLocaleDateString([],{weekday:'short'}))}</b><span class="hl">${dy?esc(dy.t)+'°':'–'}<span class="muted">/${nt?esc(nt.t)+'°':'–'}</span></span><i>${esc(pp.f||'')}</i><i>${pop}% precip · ${esc(pp.wd||'')} ${esc(ktTxt(pp.w))}</i><span class="lv d${lv}" title="${esc(s.why.join(', ')||'nothing flagged')}">${['good','marginal','avoid'][lv]}</span>${cc?`<i>${cc.vfr}% VFR (model, daytime)</i>`:''}</div>`}).join('');
-  return`<div class="card"><div class="live-h"><h2>Live weather</h2><b style="font:700 18px var(--fm)">${esc(id)}</b>${cur?chip(cur):''}<span class="${nAl?'bad':'ok'}" style="font-weight:700">${nAl?nAl+' alert'+(nAl>1?'s':''):'no alerts'}</span>${hz.length?`<span class="small muted">incl. ${hz.length} AIRMET/SIGMET (see below)</span>`:''}<span class="small muted">updated ${esc(ago(W.at))}</span></div>
+  return`<div class="card"><div class="live-h"><h2>Live weather</h2><b style="font:700 18px var(--fm)">${esc(id)}</b>${cur?chip(cur):''}${nAl?`<button type="button" class="albtn" id="alJump" aria-label="${nAl} weather alert${nAl>1?'s':''}: show ${nAl>1?'them':'it'}">${nAl} alert${nAl>1?'s':''}<span aria-hidden="true">↓</span></button>`:'<span class="ok" style="font-weight:700">no alerts</span>'}${hz.length?`<span class="small muted">incl. ${hz.length} AIRMET/SIGMET (see below)</span>`:''}<span class="small muted">updated ${esc(ago(W.at))}</span></div>
    <div style="margin:12px 0 14px">${conds(id,1)}</div>
    <div class="live-g"><div class="stack" style="gap:10px">${it.join('')}${hist}</div><div>${area}</div></div>
    ${wk?`<h3 style="margin:16px 0 8px">7 days at ${esc(id)}</h3><div class="scroll"><div class="w7">${wk}</div></div>`:''}
    <p class="note">Trend and forecast check: latest METAR vs the TAF${via||''}. Stations: METARs within 100 nm, under 2 h old, north up (aviationweather.gov). 7 days: NWS forecast; the rating flags precip, wind, thunderstorms, ice and fog, plus model VFR % where the GFS check ran. Refreshes every 15 min while open, or tap Refresh.</p></div>`}
+/* v8.38 (Joe 12-07: "alert in red should be a button that takes me to the alert"): the red "N alerts" in the Live weather header is a
+   button. It scrolls to the first thing it counts (trend/TAF/SPC alerts in the card, marked data-alj, and the AIRMETs and SIGMETs
+   card when it lists any) and flashes it for 2 s. More than one: each tap goes to the next one, then back to the first (the count
+   resets when Today redraws). Pure DOM, works offline; reduced motion = no smooth scroll, steady ring instead of the pulse. */
+function bindAlJump(){const b=$('alJump');if(!b)return;b._i=0;b.onclick=()=>{const L=[...document.querySelectorAll('#v-today [data-alj]')];if(!L.length)return;
+  const e=L[b._i%L.length];b._i++;const rm=matchMedia('(prefers-reduced-motion: reduce)').matches;e.scrollIntoView({behavior:rm?'auto':'smooth',block:'start'});
+  e.classList.remove('alflash');void e.offsetWidth;e.classList.add('alflash');clearTimeout(e._alT);e._alT=setTimeout(()=>e.classList.remove('alflash'),2000);
+  e.setAttribute('tabindex','-1');e.focus({preventScroll:true})};
+  {const n=document.querySelectorAll('#v-today [data-alj]').length;if(n>1)b.title='Tap again for the next alert'}}
 function bindHere(){const gi=$('gpsIn');if(gi){gi.onfocus=()=>{try{gi.select()}catch(e){}};const go=()=>{const v=gi.value;if(!v.trim())return;const g=gpsText(v);if(g){gi.blur();gpsFind(g)}else $('gpsMsg').textContent='That isn’t a location. Run the Flight Desk shortcut, then paste (it copies something like 41.4650,-81.7700).'};gi.oninput=e=>{clearTimeout(gi._t);if(e&&e.inputType==='insertFromPaste')go();else gi._t=setTimeout(go,1500)};gi.onchange=()=>{clearTimeout(gi._t);go()}}
   const f=$('hereF');if(!f)return;
   const set=v=>{v=String(v||'').trim().toUpperCase();if(!okId(v)){$('hereMsg').textContent='Enter a 3–4 character airport ID.';return}
@@ -1305,9 +2099,9 @@ function rToday(){const el=$('v-today'),id=HERE();
    ${liveBox(id)}</div>
   <div class="stack"><div class="card"><h3>Forecast</h3>${tafBlock(id)}</div>
    <div class="card"><h3>Icing</h3>${iceBlock(id)}</div>
-   <div class="card"><h3>AIRMETs and SIGMETs</h3>${hzBlock([id])}</div>
+   <div class="card"${hzFor([id]).length?' data-alj':''}><h3>AIRMETs and SIGMETs</h3>${hzBlock([id])}</div>
    <div class="card"><details><summary><b>NWS forecast discussion${ofc?' · '+esc(ofc):''}</b> <span class="muted small">tap to open</span></summary><div style="margin-top:10px">${afdHtml}</div></details></div></div></div>
-   <p class="src">Live data: aviationweather.gov (METAR, TAF, AIRMET/SIGMET) and api.weather.gov, fetched through your Composio connector. The runway picture, wind and decoded METAR are on the Wind tab. Winds are shown magnetic: the report’s true direction plus the airport’s variation (aviationweather.gov). Density altitude is computed exactly from the altimeter setting, temperature and dew point (humidity included), as ForeFlight does.</p>`;bindHere()}
+   <p class="src">Live data: aviationweather.gov (METAR, TAF, AIRMET/SIGMET, through the Flight Desk relay) and api.weather.gov, fetched by this page. The runway picture, wind and decoded METAR are on the Wind tab. Winds are shown magnetic: the report’s true direction plus the airport’s variation (aviationweather.gov). Density altitude is computed exactly from the altimeter setting, temperature and dew point (humidity included), as ForeFlight does.</p>`;bindHere();bindAlJump()}
 
 /* ---------- WIND (v8.15) ----------
    Joe 12-04: "This is from the Today page. Should move it and replace all the information in the Wind tab." The Wind tab is now only
@@ -1323,7 +2117,7 @@ function rWind(){const el=$('v-wind'),id=HERE();
   if(!W||(busy&&!W.A[id]&&!(W.M[id]||[]).length&&!(W.here&&W.here.id===id))){el.innerHTML=wxProblem()+(busy||!WERR?'<p class="empty">Loading live weather for '+esc(id)+'…</p>':'');return}
   const a=W.A[id]||{},m=(W.M[id]||[])[0];const vv=varOf(id);const hn=W.here&&W.here.id===id?W.here.name:'';
   el.innerHTML=wxProblem()+`<div style="max-width:680px"><div class="card"><h2>${esc(id)} <span class="muted" style="font:500 16px var(--fb)">${esc(a.name||(m&&m.name)||hn||'')}</span></h2>${aptInfo(id)}<div id="trfTop" class="row" style="margin:0 0 6px;gap:8px"></div>${fieldSvg(id,metFor(id),null,'t',vv||0,true)}<div id="wBest">${bestTxt(id)}</div><div id="trfInfo" class="lwi small" style="margin-top:10px"></div><p class="note">Turned so the best runway points straight up, as you see it lined up. N is ${vv==null?'true north (variation unknown)':'magnetic north (variation '+esc(varTxt(vv))+')'}; drawn through one center point, not to the airport layout. Drag the blue arrow to set the wind direction (1° steps); amber = set by hand, cleared by a newer METAR or a Refresh. Shaded arc = variable range.</p>${metarTable(id)}</div>
-   <p class="src">The airport you’re at is set on the Today tab. Live data: aviationweather.gov (METAR, runways) through your Composio connector. Winds are magnetic (the report’s true direction plus the airport’s variation) except the METAR table, which shows the report as issued, in true. Elevation and frequencies: OurAirports (public domain), so check the chart supplement before you rely on a frequency.</p></div>`;bindWind();trfDraw();trfPoll()}
+   <p class="src">The airport you’re at is set on the Today tab. Live data: aviationweather.gov (METAR, runways) through the Flight Desk relay. Winds are magnetic (the report’s true direction plus the airport’s variation) except the METAR table, which shows the report as issued, in true. Elevation and frequencies: OurAirports (public domain), so check the chart supplement before you rely on a frequency.</p></div>`;bindWind();trfDraw();trfPoll()}
 
 /* ---------- APPROACH: FAA d-TPP plates + simulated visual approach ---------- */
 /* Plates: FAA d-TPP metafile via wx.py PLATES (cycle checked against the file's own from/to dates). Runways: AWC (true alignment,
