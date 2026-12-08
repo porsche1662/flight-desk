@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-08a: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-08b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -280,6 +280,11 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
 .mglg span{display:inline-flex;align-items:center;gap:6px}
 .mglg i{display:inline-block;width:18px;height:10px;border-radius:2px}
 .mglg i.mgicek{background:repeating-linear-gradient(45deg,var(--warn) 0 2px,transparent 2px 5px);border:1px solid var(--line)}
+/* v8.40 route profile */
+:root{--rtgnd:light-dark(#b59a72,#5c4a33);--rtgndl:light-dark(#8a6d4b,#8a7255)}
+.rtsum{padding:10px 12px;border-left:5px solid var(--blue);background:var(--bg);border-radius:6px;display:grid;gap:4px}
+.rtend{display:inline-flex;align-items:center;flex-wrap:wrap;gap:2px;border:1.5px solid var(--line);border-radius:8px;padding:4px 8px 4px 4px;font-size:14px;background:var(--bg)}
+.rtfig{overflow-x:auto}.rtfig svg{display:block;max-width:none}
 </style>
 
 <header class="top band"><div class="wrap hrow">
@@ -303,7 +308,7 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
 <script id="wxjs">
 /* N224LW Flight Desk weather engine, browser edition: a JavaScript port of ../wx.py for the standalone (GitHub Pages) copy.
    wxjs(args,{refresh}) takes the argument list the page hands runWx (the wx.py command line: the main weather call, or
-   FIND / NEAR / RELAY / TRAF / PLATES) and resolves to the same JSON wx.py prints, plus d.at (when it was fetched).
+   FIND / NEAR / RELAY / TRAF / PLATES / METEO / ROUTE) and resolves to the same JSON wx.py prints, plus d.at (when it was fetched).
    - aviationweather.gov, aeronav.faa.gov and api.adsb.lol send no CORS header, so they go through the Flight Desk relay
      (relay/worker.js, a Cloudflare Worker): RELAY + '/p?u=' + encodeURIComponent(url). Everything else is called directly.
    - OurAirports and the FAA d-TPP plate lists come from data/ (build_data.py) instead of the 12 MB CSV / 16 MB XML that
@@ -1055,32 +1060,34 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
   /* ---------- METEO <id>: Meteogram tab data (Joe 12-08), port of wx.py METEO ----------
      NBM (NBS) + GFS MOS (MAV) station guidance from the Iowa Environmental Mesonet (CORS, called directly), GFS by pressure level +
      surface from Open-Meteo (direct), AWC airport through the relay; OurAirports (data/) when AWC has no airport. Fetch only. */
+  /* shared by METEO and ROUTE (wx.py mos_get / awc_apt): newest IEM MOS run for a station, and the AWC airport record */
   const MOSK = { NBS: ['tmp', 'dpt', 'wdr', 'wsp', 'gst', 'sky', 'cig', 'vis', 'lcb', 'p06', 't03', 'psn', 'pzr', 'ppl', 'pra', 'slv', 's06', 'i06'],
     GFS: ['tmp', 'dpt', 'wdr', 'wsp', 'cld', 'cig', 'vis', 'obv', 'p06', 'pos', 'poz', 'typ', 't06'] };
+  async function mosGet(STA, m) {
+    const d = await g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=' + STA + '&model=' + m, 25);
+    if (!isDict(d)) return { _err: 'bad reply' };
+    if ('_err' in d) return { _err: d._err };
+    const rows = (Array.isArray(d.data) ? d.data : []).filter(r => isDict(r) && r.runtime_utc && r.ftime_utc);
+    if (!rows.length) return { _err: 'no ' + m + ' guidance for ' + STA };
+    const run = rows.reduce((mx, r) => (r.runtime_utc > mx ? r.runtime_utc : mx), '');
+    const sel = rows.filter(r => r.runtime_utc === run).sort((x, y) => (x.ftime_utc < y.ftime_utc ? -1 : x.ftime_utc > y.ftime_utc ? 1 : 0));
+    return { run: run.slice(0, 13), r: sel.map(r => { const o = { t: r.ftime_utc.slice(0, 13) };
+      for (const k of MOSK[m]) { const v = gt(r, k); o[k] = typeof v === 'string' ? v.trim() : v; } return o; }) };
+  }
+  async function awcApt(P) {
+    let r = null;
+    for (const i of [P].concat(P.length === 3 ? ['K' + P] : [])) {
+      r = await g(W + 'airport?ids=' + i + '&format=json');
+      if (Array.isArray(r) && r.length) return [pick(r[0], ['icaoId', 'name', 'elev', 'lat', 'lon', 'magdec', 'runways']), null];
+    }
+    return [null, (isDict(r) ? r._err : null) || 'aviationweather.gov has no airport ' + P];
+  }
   async function cmdMeteo(id) {
     const P = ID.test(id) ? id : '';
     const out = { ok: 1, id: P, err: {} };
     if (!P) return out;
     const STA = P.length === 4 ? P : 'K' + P;
-    async function mos(m) {
-      const d = await g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=' + STA + '&model=' + m, 25);
-      if (!isDict(d)) return { _err: 'bad reply' };
-      if ('_err' in d) return { _err: d._err };
-      const rows = (Array.isArray(d.data) ? d.data : []).filter(r => isDict(r) && r.runtime_utc && r.ftime_utc);
-      if (!rows.length) return { _err: 'no ' + m + ' guidance for ' + STA };
-      const run = rows.reduce((mx, r) => (r.runtime_utc > mx ? r.runtime_utc : mx), '');
-      const sel = rows.filter(r => r.runtime_utc === run).sort((x, y) => (x.ftime_utc < y.ftime_utc ? -1 : x.ftime_utc > y.ftime_utc ? 1 : 0));
-      return { run: run.slice(0, 13), r: sel.map(r => { const o = { t: r.ftime_utc.slice(0, 13) };
-        for (const k of MOSK[m]) { const v = gt(r, k); o[k] = typeof v === 'string' ? v.trim() : v; } return o; }) };
-    }
-    async function apt() {
-      let r = null;
-      for (const i of [P].concat(P.length === 3 ? ['K' + P] : [])) {
-        r = await g(W + 'airport?ids=' + i + '&format=json');
-        if (Array.isArray(r) && r.length) return [pick(r[0], ['icaoId', 'name', 'elev', 'lat', 'lon', 'magdec', 'runways']), null];
-      }
-      return [null, (isDict(r) ? r._err : null) || 'aviationweather.gov has no airport ' + P];
-    }
+    const mos = m => mosGet(STA, m), apt = () => awcApt(P);
     const [mn, mg, [a, e]] = await Promise.all([mos('NBS'), mos('GFS'), apt()]);
     out.mos = { NBS: mn, GFS: mg };
     out.sta = STA; out.apt = a;
@@ -1116,6 +1123,58 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
     return out;
   }
 
+  /* ---------- ROUTE <FROM> <TO> <YYYY-MM-DDTHH> [hours]: route profile (port of wx.py ROUTE, Joe 12-08) ----------
+     12 great-circle points with GFS levels hourly (Open-Meteo, direct), 41-point terrain (Open-Meteo elevation), NBM at both ends (IEM). */
+  async function cmdRoute(A_, B_, sh, nh) {
+    const out = { ok: 1, from: A_, to: B_, err: {} };
+    try {
+      if (!(ID.test(A_) && ID.test(B_))) throw new Error('bad airport id');
+      if (!/^\d{4}-\d\d-\d\dT\d\d$/.test(sh)) throw new Error('bad start hour');
+      const NH = nh !== undefined && /^\d{1,2}$/.test(nh) ? Math.max(1, Math.min(24, +nh)) : 8;
+      const t0 = new Date(Date.parse(sh + ':00:00Z')), t1 = new Date(t0.getTime() + NH * 3600e3), hk = d => d.toISOString().slice(0, 13) + ':00';
+      const [[a, ea], [b, eb], ma, mb] = await Promise.all([awcApt(A_), awcApt(B_), mosGet(A_.length === 4 ? A_ : 'K' + A_, 'NBS'), mosGet(B_.length === 4 ? B_ : 'K' + B_, 'NBS')]);
+      out.mos = { from: ma, to: mb };
+      out.apt = { from: a, to: b };
+      const pos = {};
+      for (const [k, i, r, e] of [['from', A_, a, ea], ['to', B_, b, eb]]) {
+        if (r && r.lat !== null && r.lon !== null) { pos[k] = [pyFloat(r.lat), pyFloat(r.lon)]; continue; }
+        if (e) out.err['apt_' + k] = e;
+        try {
+          const inf = (await oaInfo(i)) || (i.length === 3 ? await oaInfo('K' + i) : null);
+          (out.oa = out.oa || {})[k] = inf;
+          if (inf) pos[k] = [pyFloat(inf.lat), pyFloat(inf.lon)];
+        } catch (ex) { out.err['oa_' + k] = clip(msg(ex), 100); }
+      }
+      if (!pos.from || !pos.to) throw new Error('no position for ' + (!pos.from ? A_ : B_));
+      const a2 = pos.from, b2 = pos.to;
+      const [la1, lo1, la2, lo2] = [a2[0], a2[1], b2[0], b2[1]].map(rad), dd = hav(la1, lo1, la2, lo2);
+      const ip = f => {
+        if (dd < 1e-6) return a2;
+        const A = Math.sin((1 - f) * dd) / Math.sin(dd), B = Math.sin(f * dd) / Math.sin(dd);
+        const x = A * Math.cos(la1) * Math.cos(lo1) + B * Math.cos(la2) * Math.cos(lo2), y = A * Math.cos(la1) * Math.sin(lo1) + B * Math.cos(la2) * Math.sin(lo2), z = A * Math.sin(la1) + B * Math.sin(la2);
+        return [pyRound(deg(Math.atan2(z, Math.hypot(x, y))), 3), pyRound(deg(Math.atan2(y, x)), 3)];
+      };
+      const P = Array.from({ length: 12 }, (_, k) => ip(k / 11)), T = Array.from({ length: 41 }, (_, k) => ip(k / 40));
+      out.nm = pyRound(dd * 3440.065, 1); out.pts = P.map(q => [q[0], q[1]]);
+      const L = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600];
+      const KL = [['z', 'geopotential_height'], ['tc', 'temperature'], ['cl', 'cloud_cover'], ['ws', 'wind_speed'], ['wd', 'wind_direction']];
+      const v = L.flatMap(l => KL.map(([, k]) => k + '_' + l + 'hPa')).join(',');
+      const u = 'https://api.open-meteo.com/v1/gfs?latitude=' + P.map(q => pyStrF(q[0])).join(',') + '&longitude=' + P.map(q => pyStrF(q[1])).join(',') + '&hourly=' + v
+        + '&wind_speed_unit=kn&timezone=GMT&start_hour=' + hk(t0) + '&end_hour=' + hk(t1);
+      const [o, ev] = await Promise.all([g(u, 40), g('https://api.open-meteo.com/v1/elevation?latitude=' + T.map(q => q[0].toFixed(4)).join(',') + '&longitude=' + T.map(q => q[1].toFixed(4)).join(','), 20)]);
+      if (Array.isArray(o) && o.length === P.length) {
+        const hrs = loc => { const h = (isDict(loc) && loc.hourly) || {}, tm = Array.isArray(h.time) ? h.time : [];
+          const col = (k, j) => { const c = Array.isArray(h[k]) ? h[k] : []; return j < c.length ? c[j] : null; };
+          return tm.map((t, j) => { const q = { t: String(t).slice(0, 13) }; for (const [s_, k] of KL) q[s_] = L.map(l => col(k + '_' + l + 'hPa', j)); return q; }); };
+        out.om = { L, p: o.map(loc => ({ elev: gt(loc, 'elevation'), h: hrs(loc) })) };
+      } else out.err.om = (isDict(o) ? o._err || o.reason : null) || 'no model data';
+      const el = isDict(ev) ? ev.elevation : null;
+      if (Array.isArray(el) && el.length) out.terrain = el.map(e => (e === null || e === undefined ? null : pyRound(e * 3.28084)));
+      else out.err.terrain = (isDict(ev) ? ev._err || ev.reason : null) || 'no elevation data';
+    } catch (e) { out._err = clip(msg(e), 150); }
+    return out;
+  }
+
   /* ---------- entry point: 10-min result cache per argument list, like the Composio path ---------- */
   function run(a) {
     const c = a[0];
@@ -1125,6 +1184,7 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
     if (a.length > 2 && c === 'TRAF') return cmdTraf(a[1], a[2]);
     if (a.length > 1 && c === 'PLATES') return cmdPlates(a[1]);
     if (a.length > 1 && c === 'METEO') return cmdMeteo(a[1]);
+    if (a.length > 3 && c === 'ROUTE') return cmdRoute(a[1], a[2], a[3], a[4]);
     return cmdMain(a);
   }
   const RES = new Map(), FLY = new Map();
@@ -1151,6 +1211,7 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
 # 'N' = also find the nearest TAF to that airport (AWC bbox) when it has none. Office "-" = the NWS office (cwa) for that airport's point.
 # Also: FIND <words> = airport search (OurAirports public-domain list, cached in the sandbox); NEAR <lat> <lon> = nearest airports to a GPS fix; RELAY <channel> = newest Shortcut position on ntfy.sh + nearest airports.
 # METEO <id> = Meteogram tab data: NBM + GFS MOS station guidance (Iowa Environmental Mesonet) + GFS cloud/temp/wind by level (Open-Meteo).
+# ROUTE <FROM> <TO> <YYYY-MM-DDTHH> [hours] = route profile: GFS levels at 12 points along the route, hourly, + terrain + NBM at both ends.
 # Public data only: aviationweather.gov (METAR, TAF, airport, AIRMET/SIGMET, G-AIRMET), api.weather.gov (AFD, point forecasts),
 # api.open-meteo.com GFS pressure-level winds (the NWS FB winds-aloft tables were discontinued in 2026, SCN26-47).
 import json,sys,urllib.request,urllib.error,concurrent.futures as cf,re
@@ -1204,6 +1265,24 @@ def oa_info(i):
       except Exception: el=None
       return {'id':i,'name':r.get('name'),'city':r.get('municipality'),'region':r.get('iso_region'),'elev_ft':el,'lat':float(r['latitude_deg']),'lon':float(r['longitude_deg'])}
   return None
+# Shared by METEO and ROUTE (12-08): NWS station guidance from the Iowa Environmental Mesonet MOS service (newest run) and the AWC airport record.
+MOSK={'NBS':['tmp','dpt','wdr','wsp','gst','sky','cig','vis','lcb','p06','t03','psn','pzr','ppl','pra','slv','s06','i06'],
+      'GFS':['tmp','dpt','wdr','wsp','cld','cig','vis','obv','p06','pos','poz','typ','t06']}
+def mos_get(STA,m):
+  d=g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=%s&model=%s'%(STA,m),25)
+  if not isinstance(d,dict): return {'_err':'bad reply'}
+  if '_err' in d: return {'_err':d['_err']}
+  rows=[r for r in (d.get('data') or []) if isinstance(r,dict) and r.get('runtime_utc') and r.get('ftime_utc')]
+  if not rows: return {'_err':'no %s guidance for %s'%(m,STA)}
+  run=max(r['runtime_utc'] for r in rows)
+  rows=sorted([r for r in rows if r['runtime_utc']==run],key=lambda r:r['ftime_utc'])
+  return {'run':run[:13],'r':[dict([('t',r['ftime_utc'][:13])]+[(k,r.get(k).strip() if isinstance(r.get(k),str) else r.get(k)) for k in MOSK[m]]) for r in rows]}
+def awc_apt(P):
+  r=None
+  for i in [P]+(['K'+P] if len(P)==3 else []):
+    r=g(W+'airport?ids='+i+'&format=json')
+    if isinstance(r,list) and r: return {k:r[0].get(k) for k in ('icaoId','name','elev','lat','lon','magdec','runways')},None
+  return None,(r.get('_err') if isinstance(r,dict) else None) or 'aviationweather.gov has no airport '+P
 if len(sys.argv)>2 and sys.argv[1]=='FIND':
   import csv,os,time as _t
   q=re.sub(r'[^A-Za-z0-9 ]',' ',sys.argv[2].replace('+',' ')).strip().lower();f='/tmp/ourairports.csv';res=[]
@@ -1402,22 +1481,7 @@ if len(sys.argv)>2 and sys.argv[1]=='METEO':
   out={'ok':1,'id':P,'err':{}}
   if P:
     STA=P if len(P)==4 else 'K'+P
-    MK={'NBS':['tmp','dpt','wdr','wsp','gst','sky','cig','vis','lcb','p06','t03','psn','pzr','ppl','pra','slv','s06','i06'],
-        'GFS':['tmp','dpt','wdr','wsp','cld','cig','vis','obv','p06','pos','poz','typ','t06']}
-    def mos(m):
-      d=g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=%s&model=%s'%(STA,m),25)
-      if not isinstance(d,dict): return {'_err':'bad reply'}
-      if '_err' in d: return {'_err':d['_err']}
-      rows=[r for r in (d.get('data') or []) if isinstance(r,dict) and r.get('runtime_utc') and r.get('ftime_utc')]
-      if not rows: return {'_err':'no %s guidance for %s'%(m,STA)}
-      run=max(r['runtime_utc'] for r in rows)
-      rows=sorted([r for r in rows if r['runtime_utc']==run],key=lambda r:r['ftime_utc'])
-      return {'run':run[:13],'r':[dict([('t',r['ftime_utc'][:13])]+[(k,r.get(k).strip() if isinstance(r.get(k),str) else r.get(k)) for k in MK[m]]) for r in rows]}
-    def apt():
-      for i in [P]+(['K'+P] if len(P)==3 else []):
-        r=g(W+'airport?ids='+i+'&format=json')
-        if isinstance(r,list) and r: return {k:r[0].get(k) for k in ('icaoId','name','elev','lat','lon','magdec','runways')},None
-      return None,(r.get('_err') if isinstance(r,dict) else None) or 'aviationweather.gov has no airport '+P
+    mos=lambda m:mos_get(STA,m);apt=lambda:awc_apt(P)
     with cf.ThreadPoolExecutor(3) as x:
       fn,fg,fa=x.submit(mos,'NBS'),x.submit(mos,'GFS'),x.submit(apt)
       out['mos']={'NBS':fn.result(),'GFS':fg.result()}
@@ -1442,6 +1506,63 @@ if len(sys.argv)>2 and sys.argv[1]=='METEO':
         out['om']={'elev':o.get('elevation'),'L':L,'h':[dict([('t',t[:13])]+[(s,col(k,j)) for s,k in KS]+[(s,[col(k+'_%dhPa'%l,j) for l in L]) for s,k in KL]) for j,t in enumerate(tm) if t[11:13] in ('00','03','06','09','12','15','18','21')]}
       else: out['err']['om']=(o.get('_err') or o.get('reason') if isinstance(o,dict) else None) or 'no model data'
     else: out['err']['om']='no position for '+P
+  print(json.dumps(out,separators=(',',':')));sys.exit(0)
+if len(sys.argv)>4 and sys.argv[1]=='ROUTE':
+  # ROUTE <FROM> <TO> <YYYY-MM-DDTHH UTC> [hours 1-24, default 8]: route profile for the Meteogram tab (Joe 12-08, WeatherSpork-style, free data).
+  # 12 great-circle points FROM..TO with GFS height/temp/cloud/wind 1000-600 hPa every hour from the start hour (Open-Meteo, one call), terrain
+  # under the centreline (Open-Meteo elevation, 41 points, ft), NBM guidance at both ends (IEM), AWC airports (OurAirports if AWC has none).
+  # Fetch only; the page times each point from the departure and draws the profile. wx.js cmdRoute mirrors this (test_parity.mjs route-*).
+  import datetime as dt,math
+  A_,B_=sys.argv[2],sys.argv[3]
+  out={'ok':1,'from':A_,'to':B_,'err':{}}
+  try:
+    if not (re.fullmatch(r'[A-Z0-9]{3,4}',A_) and re.fullmatch(r'[A-Z0-9]{3,4}',B_)): raise ValueError('bad airport id')
+    if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d',sys.argv[4]): raise ValueError('bad start hour')
+    NH=max(1,min(24,int(sys.argv[5]))) if len(sys.argv)>5 and re.fullmatch(r'\d{1,2}',sys.argv[5]) else 8
+    t0=dt.datetime.strptime(sys.argv[4],'%Y-%m-%dT%H');t1=t0+dt.timedelta(hours=NH)
+    with cf.ThreadPoolExecutor(4) as x:
+      fa,fb=x.submit(awc_apt,A_),x.submit(awc_apt,B_)
+      fm,fn=x.submit(mos_get,A_ if len(A_)==4 else 'K'+A_,'NBS'),x.submit(mos_get,B_ if len(B_)==4 else 'K'+B_,'NBS')
+      (a,ea),(b,eb)=fa.result(),fb.result()
+      out['mos']={'from':fm.result(),'to':fn.result()}
+    out['apt']={'from':a,'to':b}
+    pos={}
+    for k,i,r,e in (('from',A_,a,ea),('to',B_,b,eb)):
+      if r and r.get('lat') is not None and r.get('lon') is not None: pos[k]=(float(r['lat']),float(r['lon']));continue
+      if e: out['err']['apt_'+k]=e
+      try:
+        inf=oa_info(i) or (oa_info('K'+i) if len(i)==3 else None)
+        out.setdefault('oa',{})[k]=inf
+        if inf: pos[k]=(float(inf['lat']),float(inf['lon']))
+      except Exception as ex: out['err']['oa_'+k]=str(ex)[:100]
+    if 'from' not in pos or 'to' not in pos: raise ValueError('no position for '+(A_ if 'from' not in pos else B_))
+    a,b=pos['from'],pos['to'];r=math.radians
+    la1,lo1,la2,lo2=map(r,(a[0],a[1],b[0],b[1]))
+    dd=2*math.asin(math.sqrt(math.sin((la2-la1)/2)**2+math.cos(la1)*math.cos(la2)*math.sin((lo2-lo1)/2)**2))
+    def ip(f):
+      if dd<1e-6: return a
+      A=math.sin((1-f)*dd)/math.sin(dd);B=math.sin(f*dd)/math.sin(dd)
+      x=A*math.cos(la1)*math.cos(lo1)+B*math.cos(la2)*math.cos(lo2);y=A*math.cos(la1)*math.sin(lo1)+B*math.cos(la2)*math.sin(lo2);z=A*math.sin(la1)+B*math.sin(la2)
+      return round(math.degrees(math.atan2(z,math.hypot(x,y))),3),round(math.degrees(math.atan2(y,x)),3)
+    P=[ip(k/11) for k in range(12)];T=[ip(k/40) for k in range(41)]
+    out['nm']=round(dd*3440.065,1);out['pts']=[list(q) for q in P]
+    L=[1000,975,950,925,900,850,800,750,700,650,600];KL=(('z','geopotential_height'),('tc','temperature'),('cl','cloud_cover'),('ws','wind_speed'),('wd','wind_direction'))
+    v=','.join(k+'_%dhPa'%l for l in L for _,k in KL)
+    u='https://api.open-meteo.com/v1/gfs?latitude='+','.join(str(q[0]) for q in P)+'&longitude='+','.join(str(q[1]) for q in P)+'&hourly='+v+'&wind_speed_unit=kn&timezone=GMT&start_hour='+t0.strftime('%Y-%m-%dT%H:00')+'&end_hour='+t1.strftime('%Y-%m-%dT%H:00')
+    with cf.ThreadPoolExecutor(2) as x:
+      fo=x.submit(g,u,40)
+      fe=x.submit(g,'https://api.open-meteo.com/v1/elevation?latitude='+','.join('%.4f'%q[0] for q in T)+'&longitude='+','.join('%.4f'%q[1] for q in T),20)
+      o,ev=fo.result(),fe.result()
+    if isinstance(o,list) and len(o)==len(P):
+      def hrs(loc):
+        h=loc.get('hourly') or {};tm=h.get('time') or [];col=lambda k,j:(h.get(k) or [])[j] if j<len(h.get(k) or []) else None
+        return [dict([('t',t[:13])]+[(s_,[col(k+'_%dhPa'%l,j) for l in L]) for s_,k in KL]) for j,t in enumerate(tm)]
+      out['om']={'L':L,'p':[{'elev':loc.get('elevation'),'h':hrs(loc)} for loc in o]}
+    else: out['err']['om']=(o.get('_err') or o.get('reason') if isinstance(o,dict) else None) or 'no model data'
+    el=ev.get('elevation') if isinstance(ev,dict) else None
+    if isinstance(el,list) and el: out['terrain']=[None if e is None else round(e*3.28084) for e in el]
+    else: out['err']['terrain']=(ev.get('_err') or ev.get('reason') if isinstance(ev,dict) else None) or 'no elevation data'
+  except Exception as e: out['_err']=str(e)[:150]
   print(json.dumps(out,separators=(',',':')));sys.exit(0)
 ids=','.join(A); tids=','.join(T)
 with cf.ThreadPoolExecutor(8) as x:
@@ -3120,6 +3241,8 @@ function mgSummary(G,id){const C=G.cols.filter(c=>c.cat&&c.date.getTime()<=Date.
   const when=c=>`${fD(c.date).split(',')[0]} ${mgHr(c.date)}`;
   return`<p class="mgsum" style="border-color:${catCol(worst.cat)}"><b style="color:${catCol(worst.cat)}">Next 24 h at ${esc(id)}: ${worst.cat==='VFR'?'VFR throughout':'worst '+esc(worst.cat)+' around '+esc(when(worst))}</b>${first&&worst.cat!=='VFR'?`<span class="small muted"> · first below VFR ${esc(when(first))}${first.ceil&&first.ceil.ft!=null?' (ceiling '+esc(first.ceil.txt)+')':''}</span>`:''}</p>`}
 function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
+  const vseg=`<div class="mgbar" style="margin:0 0 12px"><span class="mgseg" role="group" aria-label="Meteogram view">${[['apt','Airport'],['route','Route profile']].map(([k,t])=>`<button type="button" data-mgv="${k}" aria-pressed="${(MGS.v||'apt')===k}">${t}</button>`).join('')}</span></div>`;
+  if(MGS.v==='route'){rtView(el,vseg);return}
   if(!MGbusy&&!MGtried[id]&&(!d||Date.now()-(d.at||0)>3600e3)){mgLoad(id,false);return}
   const chips=[...new Set([HERE(),S.home,P&&okId(P.from)?P.from:'',P&&okId(P.to)?P.to:''].filter(okId))];
   const avail=k=>d&&d.mos&&d.mos[k]&&Array.isArray(d.mos[k].r)&&d.mos[k].r.length;
@@ -3172,11 +3295,107 @@ function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
        <div class="card"><h3>About this meteogram</h3><p class="small" style="margin:0">Same idea as WeatherSpork’s MOS meteogram, built from free public data only. <b>NBM</b> (National Blend of Models) is the NWS guidance behind the official forecast and gives ceiling, visibility and gusts as numbers. <b>GFS MOS</b> (MAV) is the older statistical guidance WeatherSpork shows; it gives ceiling and visibility as ranges. Category, sky, ceiling, visibility, precipitation, surface wind and temperature come from the guidance you pick. The cloud picture, freezing levels and winds aloft come from the GFS model by pressure level; model cloud is a percentage at each height, not an exact base.</p>
         <p class="note">Station guidance: NWS NBM and GFS MOS via the Iowa Environmental Mesonet (Iowa State University). Model: GFS via Open-Meteo.com (CC BY 4.0). Airport and runways: aviationweather.gov. Planning guidance only: brief with the TAF, AIRMETs and an official briefing before you go. Nothing above 12,500 ft is shown.</p></div>`}}
   else if(!MGbusy&&!MGmsg)body=`<div class="card empty">Tap Refresh to load the meteogram for ${esc(id)}.</div>`;
-  el.innerHTML=head+body;
+  el.innerHTML=vseg+head+body;bindMgView(el);
   el.querySelectorAll('[data-mgid]').forEach(b=>b.onclick=()=>{const c=b.dataset.mgid;MGS.id=c===HERE()?'':c;saveMGS();MGmsg='';rMeteo()});
   el.querySelectorAll('[data-mgm]').forEach(b=>b.onclick=()=>{MGS.m=b.dataset.mgm;saveMGS();rMeteo()});
   $('mgForm').onsubmit=e=>{e.preventDefault();const v=String($('mgIn').value||'').trim().toUpperCase();if(!okId(v)){MGmsg='Enter a 3–4 character airport ID.';rMeteo();return}MGS.id=v===HERE()?'':v;saveMGS();MGmsg='';delete MGtried[v];rMeteo()};
   $('mgRef').onclick=()=>mgLoad(id,true)}
+
+/* ---------- Route profile (v8.40, Joe 12-08: "Build route profile") ----------
+   WeatherSpork-style cross-section along the Plan tab's From -> To, from free data only. wx.py / wx.js ROUTE <FROM> <TO> <start hour UTC> 12:
+   GFS (Open-Meteo) height / temperature / cloud % / wind at 1000-600 hPa for 12 great-circle points, every hour for 12 h from the planned
+   departure; terrain under the centreline (41 points); NBM at both ends (IEM). The page times each point from the departure at cruise TAS
+   plus the model wind at the cruise altitude, then reads each point at its own hour. Departure can be moved +1..+6 h without a new fetch.
+   Nothing above 12,500 ft: the picture is 0-12,500 ft MSL and cloud tops above that read "above 12.5k". */
+let MGR=LS.get('n224-meteo-route',{})||{},MGRbusy='',MGRmsg='',MGRtried={};
+const RT_NH=12,rtHM=d=>{const h=d.getHours(),m=d.getMinutes();return(h%12||12)+(m?':'+pad(m):'')+(h<12?'a':'p')};
+async function fetchRoute(a,b,sh,refresh){if(window.__WX_MOCK){await sleep(200);return clone((window.__ROUTE_MOCK||{})[a+'>'+b]||{ok:1,from:a,to:b,err:{},_err:'no test data for '+a+'>'+b})}return runWx(['ROUTE',a,b,sh,String(RT_NH)],refresh)}
+function rtBase(){let d=new Date(P.dep);if(!isFinite(d.getTime())||d.getTime()<Date.now()-5*60e3)d=new Date();return d}
+const rtKeyOf=()=>{const d=rtBase();return{sh:d.toISOString().slice(0,13),key:P.from+'>'+P.to+'|'+d.toISOString().slice(0,13)}};
+async function rtLoad(refresh){const{sh,key}=rtKeyOf();if(!okId(P.from)||!okId(P.to)||P.from===P.to)return;
+  MGRbusy=key;MGRtried[key]=1;MGRmsg='';if(tab==='meteo')rMeteo();
+  try{const d=await fetchRoute(P.from,P.to,sh,refresh);d.at=d.at||Date.now();if(d._err)throw{code:'route',message:d._err};
+    MGR={[key]:d};LS.set('n224-meteo-route',MGR)}
+  catch(e){MGRmsg=e&&e.code==='route'?'Route profile failed: '+e.message:errText(e).replace(/^Weather fetch failed/,'Route profile fetch failed')}
+  MGRbusy='';if(tab==='meteo')rMeteo()}
+/* time each point: TAS + wind component at the cruise altitude (model wind at the point, at the hour the airplane gets there) */
+function rtModel(d,altFt,offH){const om=d.om||{},pts=d.pts||[],n=pts.length;if(!n||!om.p)return null;
+  const tas=P.mode==='LOP'?P.tasL:P.tasR,dep=new Date(rtBase().getTime()+offH*3600e3),seg=(d.nm||0)/Math.max(1,n-1),A=altFt>0?altFt:6000;
+  const hrsOf=k=>(om.p[k]&&om.p[k].h)||[];
+  const pick=(k,t)=>{const H=hrsOf(k);if(!H.length)return{h:null,late:true};let best=H[0],bd=1e18;for(const h of H){const dd=Math.abs(mgDate(h.t).getTime()-t);if(dd<bd){bd=dd;best=h}}return{h:best,late:bd>90*60e3}};
+  const P2=[];let t=dep.getTime();
+  for(let k=0;k<n;k++){const a=pts[k],b=pts[Math.min(n-1,k+1)],c0=pts[Math.max(0,k-1)];const crs=gc({lat:(k<n-1?a:c0)[0],lon:(k<n-1?a:c0)[1]},{lat:(k<n-1?b:a)[0],lon:(k<n-1?b:a)[1]}).tc;
+    const{h,late}=pick(k,t);const L=mgProf(h&&{z:h.z,tc:h.tc,cl:h.cl,ws:h.ws,wd:h.wd},om.p[k]?om.p[k].elev:null);
+    const w=mgWind(L,A),comp=w?-w.s*Math.cos((w.d-crs)*Math.PI/180):0;
+    P2.push({k,nm:seg*k,t:new Date(t),h,late,L,fz:mgFz(L),w,comp,crs,gnd:om.p[k]&&om.p[k].elev!=null?ftOf(om.p[k].elev):null});
+    if(k<n-1)t+=seg/Math.max(60,tas+comp)*3600e3}
+  return{P2,tas,A,dep,eta:new Date(t),altSet:altFt>0}}
+function rtTop(L,gnd){let top=null;for(const p of L)if(!p.sfc&&p.cl!=null&&p.cl>=50&&p.ft>(gnd||0))top=p.ft;if(top==null)return null;
+  const hi=L.find(p=>p.ft>top);return{ft:top,above:!hi||top>=ALT_TOP-300}}
+function rtSvg(R,d,W2,vr){const H2=300,x0=40,x1=W2-10,y0=28,y1=H2-30,pw=x1-x0,ph=y1-y0,n=R.P2.length,TOPF=12500;
+  const X=k=>x0+(n>1?k/(n-1):0)*pw,Y=ft=>y1-Math.max(0,Math.min(TOPF,ft))/TOPF*ph,col=pw/Math.max(1,n-1);
+  let cells='',ice='',fz1=[],fz2=[],barbs='';
+  R.P2.forEach((p,k)=>{const xa=k?X(k)-col/2:x0,xb=k<n-1?X(k)+col/2:x1;
+    for(let a=0;a<TOPF;a+=500){const m=a+250,cl=mgAt(p.L,m,'cl'),t=mgAt(p.L,m,'t');if(p.gnd!=null&&a+500<=p.gnd)continue;
+      if(cl!=null&&cl>=5)cells+=`<rect x="${xa.toFixed(1)}" y="${Y(a+500).toFixed(1)}" width="${(xb-xa).toFixed(1)}" height="${(Y(a)-Y(a+500)).toFixed(1)}" fill="var(--mgcl)" fill-opacity="${Math.min(.9,cl/100*.9).toFixed(2)}"/>`;
+      if(cl!=null&&cl>=50&&t!=null&&t<=0&&t>=-15)ice+=`<rect x="${xa.toFixed(1)}" y="${Y(a+500).toFixed(1)}" width="${(xb-xa).toFixed(1)}" height="${(Y(a)-Y(a+500)).toFixed(1)}" fill="url(#rtIce)"/>`}
+    const lv=p.fz.lv.filter(f=>f>(p.gnd||0)&&f<=TOPF);fz1.push(lv[0]!=null?[X(k),Y(lv[0])]:null);fz2.push(lv[1]!=null?[X(k),Y(lv[1])]:null);
+    if(col>=34||k%2===0||k===n-1)for(const a of [3000,6000,9000,12000]){if(p.gnd!=null&&a<p.gnd+500)continue;const w=mgWind(p.L,a);if(w)barbs+=mgBarb(X(k),Y(a),vr==null?w.d:(w.d+vr+360)%360,w.s,'var(--ink)')}});
+  const ter=d.terrain||[],tn=ter.length,tp=ter.map((e,i)=>`${(x0+(tn>1?i/(tn-1):0)*pw).toFixed(1)},${Y(e==null?0:e).toFixed(1)}`).join(' ');
+  const terr=tn?`<polygon points="${x0},${y1} ${tp} ${x1},${y1}" fill="var(--rtgnd)" stroke="var(--rtgndl)" stroke-width="1"/>`:'';
+  const line=(Pp,dash)=>{let o='',seg=[];const fl=()=>{if(seg.length>1)o+=`<polyline points="${seg.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2.5"${dash?' stroke-dasharray="6 4"':''}/>`;else if(seg.length===1)o+=`<circle cx="${seg[0][0].toFixed(1)}" cy="${seg[0][1].toFixed(1)}" r="3" fill="var(--blue)"/>`;seg=[]};for(const p of Pp){if(p)seg.push(p);else fl()}fl();return o};
+  const grid=[2000,4000,6000,8000,10000,12000].map(a=>`<line x1="${x0}" x2="${x1}" y1="${Y(a)}" y2="${Y(a)}" stroke="var(--line)" stroke-width=".6"/><text x="${x0-4}" y="${Y(a)+4}" text-anchor="end" font-size="11" font-weight="600" fill="var(--muted)">${a/1000}k</text>`).join('');
+  const cr=R.altSet?`<line x1="${x0}" x2="${x1}" y1="${Y(R.A)}" y2="${Y(R.A)}" stroke="var(--mag)" stroke-width="2" stroke-dasharray="8 5"/><text x="${x1-2}" y="${Y(R.A)-5}" text-anchor="end" font-size="12" font-weight="700" fill="var(--mag)">${R.A.toLocaleString()} ft planned</text>`:'';
+  const every=n<=6?1:col>=48?1:col>=30?2:3,lab=R.P2.filter((p,k)=>k===n-1||(k%every===0&&n-1-k>=Math.max(2,every)));
+  const top=lab.map(p=>`<text x="${X(p.k)}" y="14" text-anchor="${p.k===0?'start':p.k===n-1?'end':'middle'}" font-size="11.5" font-weight="700" fill="${p.late?'var(--warn)':'var(--ink)'}">${rtHM(p.t)}</text>`).join('');
+  const bot=lab.map(p=>`<text x="${X(p.k)}" y="${H2-12}" text-anchor="${p.k===0?'start':p.k===n-1?'end':'middle'}" font-size="11" fill="var(--muted)">${p.k===0?esc(d.from):p.k===n-1?esc(d.to):Math.round(p.nm)+' nm'}</text>`).join('');
+  return`<svg width="${W2}" height="${H2}" viewBox="0 0 ${W2} ${H2}" role="img" aria-label="Route profile ${esc(d.from)} to ${esc(d.to)}: clouds, freezing level, terrain and winds up to 12,500 ft" font-family="Inter,system-ui,sans-serif"><defs><pattern id="rtIce" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--warn)" stroke-width="2"/></pattern></defs>
+    <rect x="${x0}" y="${y0}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>${grid}${cells}${ice}${terr}${line(fz2,1)}${line(fz1,0)}${cr}${barbs}${top}${bot}</svg>`}
+/* NBM at an end airport, the guidance row nearest the time */
+function rtEnd(d,which,id,t){const m=(d.mos||{})[which];if(!m||!Array.isArray(m.r)||!m.r.length)return`<span class="rtend"><b>${esc(id)}</b> <span class="muted">no NBM guidance</span></span>`;
+  const r=m.r.reduce((a,b)=>Math.abs(mgDate(b.t)-t)<Math.abs(mgDate(a.t)-t)?b:a);if(Math.abs(mgDate(r.t)-t)>4*3600e3)return`<span class="rtend"><b>${esc(id)}</b> <span class="muted">past the NBM range</span></span>`;
+  const cg=num(r.cig),vs=num(r.vis),ce=cg==null?null:cg<0?null:cg*100,vm=vs==null?null:vs/10,c=cat(ce,vm);
+  return`<span class="rtend" style="border-color:${catCol(c)}"><span class="mgcat" style="background:${catCol(c)};display:inline-block;padding:5px 7px;margin:0 6px 0 0">${c}</span><b>${esc(id)}</b> ${mgHr(mgDate(r.t))}: ceiling ${ce==null?'none':ce>ALT_TOP?'12.5k+':mgK(ce)}, vis ${vm==null?'–':vs>=100?'10+':vm<3?vm.toFixed(1).replace(/\.0$/,''):Math.round(vm)} sm${num(r.gst)!=null&&num(r.gst)>num(r.wsp)+2?`, gusts ${Math.round(r.gst)}`:''}</span>`}
+function rtView(el,head){const okR=okId(P.from)&&okId(P.to)&&P.from!==P.to;
+  if(!okR){el.innerHTML=head+'<div class="card empty">Enter From and To on the Plan tab to see the route profile.</div>';return}
+  const{key}=rtKeyOf(),d=MGR[key];
+  if(!MGRbusy&&!MGRtried[key]&&(!d||Date.now()-(d.at||0)>3600e3)){rtLoad(false);return}
+  const off=Math.max(0,Math.min(6,+MGS.off||0)),base=rtBase();
+  const bar=`<div class="card"><div class="route-h"><h2 style="margin:0">Route profile · ${esc(P.from)} → ${esc(P.to)}</h2><span class="tag">0–12,500 ft · GFS model</span></div>
+   <p class="small muted" style="margin:6px 0 0">From the Plan tab: ${esc(P.from)} → ${esc(P.to)}, cruise ${P.alt>0?P.alt.toLocaleString()+' ft':'not set (6,000 ft used for timing)'}, ${(P.mode==='LOP'?P.tasL:P.tasR)} kt TAS. <button class="btn sm" type="button" id="rtPlan">Change on Plan</button></p>
+   <div class="mgbar" style="margin-top:10px"><span class="small"><b>Leave</b></span>${[0,1,2,3,4,6].map(h=>`<button class="btn sm${h===off?' on':''}" type="button" data-rtoff="${h}">${h?'+'+h+' h':fT(base)}</button>`).join('')}
+   <button class="btn sm" type="button" id="rtRef"${MGRbusy?' disabled':''}>${MGRbusy===key?'Loading…':'Refresh'}</button>${d?`<span class="small muted">Fetched ${esc(ago(d.at))}</span>`:''}</div>
+   ${MGRmsg?`<p class="alert bad small">${esc(MGRmsg)}</p>`:''}${MGRbusy===key?`<p class="small muted" style="margin:10px 0 0">Loading ${esc(P.from)} → ${esc(P.to)}: GFS levels at 12 points along the route, terrain and NBM at both ends. Usually 5–20 seconds.</p>`:''}</div>`;
+  if(!d){el.innerHTML=head+bar;bindRt(el);return}
+  const R=rtModel(d,P.alt||0,off),vr=d.apt&&d.apt.from?magVar(d.apt.from.magdec):null,er=d.err||{};
+  if(!R){el.innerHTML=head+bar+`<div class="card"><p class="alert bad small" style="margin:0">No model data for this route${er.om?': '+esc(er.om):''}. Tap Refresh to try again.</p></div>`;bindRt(el);return}
+  const wrapW=Math.max(280,Math.min(1200,(el.clientWidth||$('v-meteo').clientWidth||360)-34));
+  const dm=v=>v==null?'–':pad3(Math.round(((((v+(vr||0))%360)+360)%360)/10)*10||360)+(vr==null?'°T':'°');
+  const P2=R.P2,A=R.A,atA=P2.map(p=>({cl:mgAt(p.L,A,'cl'),t:mgAt(p.L,A,'t')})),seg=(d.nm||0)/Math.max(1,P2.length-1);
+  const inCl=atA.filter(x=>x.cl!=null&&x.cl>=50).length,iceN=atA.filter(x=>x.cl!=null&&x.cl>=50&&x.t!=null&&x.t<=0&&x.t>=-15).length;
+  const avgC=P2.reduce((s,p)=>s+p.comp,0)/P2.length,fzMin=P2.map(p=>p.fz.sfc?0:p.fz.lv.find(f=>f>(p.gnd||0))).filter(v=>v!=null),terMax=(d.terrain||[]).filter(v=>v!=null);
+  const late=P2.some(p=>p.late),em=Math.round((R.eta-R.dep)/60e3);
+  const sum=`<div class="rtsum"><div><b>${inCl?`In cloud at ${A.toLocaleString()} ft for about ${Math.round(inCl/P2.length*100)}% of the route`:`Clear of cloud at ${A.toLocaleString()} ft`}</b>${iceN?` · <b class="warn">icing possible at ${iceN} of ${P2.length} points</b>`:''}</div>
+    <div class="small">${Math.round(avgC)===0?'No net head or tailwind':(avgC>0?'Tailwind ':'Headwind ')+Math.abs(Math.round(avgC))+' kt average'} at ${A.toLocaleString()} ft · about ${em>=60?Math.floor(em/60)+' h '+pad(em%60)+' min':em+' min'}, ${Math.round(d.nm)} nm${fzMin.length?` · lowest freezing level ${Math.min(...fzMin)<=0?'at the surface':mgK(Math.round(Math.min(...fzMin)/100)*100)+' ft'}`:''}${terMax.length?` · highest terrain ${Math.max(...terMax).toLocaleString()} ft`:''}</div></div>`;
+  const ends=`<div class="mgbar" style="margin:10px 0 0">${rtEnd(d,'from',d.from,R.dep.getTime())}${rtEnd(d,'to',d.to,R.eta.getTime())}</div>`;
+  const cols=P2,row=(lab,f)=>`<tr><th scope="row">${lab}</th>${cols.map(c=>{const v=f(c);return`<td>${v==null||v===''?'<span class="muted">–</span>':v}</td>`}).join('')}</tr>`;
+  const tbl=`<div class="mgwrap"><table class="mg"><thead><tr><th scope="col"><span class="small muted">point</span></th>${cols.map((c,k)=>`<td><b>${k===0?esc(d.from):k===cols.length-1?esc(d.to):Math.round(c.nm)+' nm'}</b><br><span class="${c.late?'warn':''}">${rtHM(c.t)}</span></td>`).join('')}</tr></thead><tbody>
+    ${row(`Wind<br><small>${A.toLocaleString()} ft, mag</small>`,c=>c.w?`${dm(c.w.d)}<br><b>${Math.round(c.w.s)}</b> kt`:null)}
+    ${row('Head / tail<br><small>kt</small>',c=>{if(!c.w)return null;const v=Math.round(c.comp);return`<b class="${v<-15?'bad':v<0?'warn':'ok'}">${v>0?'+':v<0?'−':''}${Math.abs(v)}</b>`})}
+    ${row(`Temp<br><small>${A.toLocaleString()} ft</small>`,c=>{const t=mgAt(c.L,A,'t');return t==null?null:Math.round(t)+'°C'})}
+    ${row(`Cloud<br><small>${A.toLocaleString()} ft</small>`,c=>{const v=mgAt(c.L,A,'cl'),t=mgAt(c.L,A,'t');return v==null?null:`<b${v>=50&&t!=null&&t<=0&&t>=-15?' class="warn"':''}>${Math.round(v)}%</b>${v>=50&&t!=null&&t<=0&&t>=-15?'<br><small class="warn">ice?</small>':''}`})}
+    ${row('Tops<br><small>cloud ≥50%</small>',c=>{const tp=rtTop(c.L,c.gnd);return tp?tp.above?'above<br>12.5k':mgK(Math.round(tp.ft/100)*100):'<span class="muted">none</span>'})}
+    ${row('Freezing<br><small>ft MSL</small>',c=>{if(!c.fz.ok)return null;const o=[];if(c.fz.sfc)o.push('SFC');for(const f of c.fz.lv)if(o.length<2&&f>(c.gnd||0)&&f<=ALT_TOP)o.push(mgK(Math.round(f/100)*100));return o.length?o.join('<br>'):'above<br>12.5k'})}
+    ${row('Terrain<br><small>ft, model</small>',c=>c.gnd==null?null:mgK(Math.round(c.gnd/100)*100))}
+  </tbody></table></div>`;
+  el.innerHTML=head+bar+`<div class="card">${sum}${ends}${late?'<p class="alert small" style="margin:8px 0">Some points fall outside the fetched hours (amber times): the nearest hour is used. Tap Refresh after changing the departure on the Plan tab.</p>':''}
+    <div class="rtfig" style="margin-top:10px">${rtSvg(R,d,wrapW,vr)}</div>
+    <p class="mglg small"><span><i style="background:var(--mgcl);opacity:.75"></i>model cloud</span><span><i class="mgicek"></i>cloud at 0 to −15 °C: icing possible</span><span><i style="background:var(--blue);height:3px"></i>0 °C freezing level (dashed = second)</span><span><i style="background:var(--rtgnd)"></i>terrain</span><span><i style="background:var(--mag);height:3px"></i>planned altitude</span><span>times = when you pass each point (TAS + model wind)</span></p>
+    ${tbl}<p class="note">GFS model by pressure level via Open-Meteo.com (CC BY 4.0), terrain via Open-Meteo elevation (90 m DEM, centreline, no obstacles), end-airport guidance NWS NBM via the Iowa Environmental Mesonet. Each point is read at the hour you reach it. Planning guidance only: brief with AIRMETs, PIREPs and an official briefing. Nothing above 12,500 ft is shown.</p></div>`;
+  bindRt(el)}
+function bindRt(el){el.querySelectorAll('[data-rtoff]').forEach(b=>b.onclick=()=>{MGS.off=+b.dataset.rtoff;saveMGS();rMeteo()});
+  const rp=$('rtPlan');if(rp)rp.onclick=()=>go('plan');const rr=$('rtRef');if(rr)rr.onclick=()=>rtLoad(true);bindMgView(el)}
+function bindMgView(el){el.querySelectorAll('[data-mgv]').forEach(b=>b.onclick=()=>{MGS.v=b.dataset.mgv;saveMGS();MGmsg='';rMeteo()})}
 
 /* ---------- shell ---------- */
 /* v8.17 (Joe 12-04, "do all ten"): tabs in flight-day order Today, Plan, Fuel, W&B, Checklists, Wind, Approach, Airplane; Routes lives
@@ -3204,7 +3423,7 @@ document.addEventListener('touchstart',()=>{},{passive:true});
   addEventListener('touchmove',e=>{if(y0==null)return;dy=e.touches[0].clientY-y0;if(dy<=0||window.scrollY>0){hide();return}
     el.style.height=Math.min(56,dy*.45)+'px';el.textContent=dy>TH?'↻ Release to refresh':'↓ Pull to refresh'},{passive:true});
   const end=()=>{if(y0==null)return;const go=dy>TH;y0=null;if(!go){hide();return}el.style.height='40px';el.textContent='Refreshing weather…';
-    (tab==='meteo'?mgLoad(mgId(),true):loadWx(true,true)).finally(hide)};
+    (tab==='meteo'?(MGS.v==='route'?rtLoad(true):mgLoad(mgId(),true)):loadWx(true,true)).finally(hide)};
   addEventListener('touchend',end,{passive:true});addEventListener('touchcancel',()=>{y0=null;hide()},{passive:true})})();
 const tick=()=>{const d=new Date();$('clkL').textContent=fT(d);$('clkZ').textContent=fZ(d);stamp();applyNight()};
 $('nightBtn').onclick=()=>{NIGHT={auto:'on',on:'off',off:'auto'}[NIGHT]||'auto';LS.set('n224-night',NIGHT);applyNight()};tick();setInterval(tick,30000);

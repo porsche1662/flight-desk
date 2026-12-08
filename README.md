@@ -9,4 +9,4 @@ airplane numbers. Open it on a phone or iPad and use **Share → Add to Home Scr
 - Airport and plate lists come from data/ (OurAirports, public domain; FAA d-TPP), rebuilt every 28-day chart cycle.
 - Logs and settings stay on the device (browser storage). **Not for navigation.**
 
-Build 2026-12-08a.
+Build 2026-12-08b.
