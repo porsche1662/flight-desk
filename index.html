@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-08c: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-08d: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -249,7 +249,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
 /* v8.17 tip 7: phone header = tail number, best runway, time, Refresh; the aircraft line is on the Airplane tab */
 @media(max-width:600px){header.top{padding-block:10px 8px}h1{font-size:34px}h1 small{display:none}.hbest{display:block;margin:6px 0 0}.clock{font-size:13px}.clock b{font-size:18px}.clock br{display:none}#wxAge{margin-left:6px}}
 @media(max-width:600px){nav#tabs button{padding:14px 6px 11px;font-size:15.5px}table{font-size:13px}th,td{padding:6px 4px}.clock{text-align:left}.days button{font-size:13px}}
-/* v8.39 Meteogram (Joe 12-08): WeatherSpork-style, free data only */
+/* v8.39 Meteogram (Joe 12-08): free data only */
 :root{--mgcl:light-dark(#55657a,#c4d0dc)}
 .mgbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .mgseg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden}
@@ -1502,7 +1502,7 @@ if len(sys.argv)>2 and sys.argv[1]=='PLATES':
       except Exception as e: out['rwe']=[];out['err']['rwe']=str(e)[:150]
   print(json.dumps(out,separators=(',',':')));sys.exit(0)
 if len(sys.argv)>2 and sys.argv[1]=='METEO':
-  # METEO <id>: Meteogram tab (Joe 12-08: WeatherSpork-style, built from free public data only, never WeatherSpork itself).
+  # METEO <id>: Meteogram tab (Joe 12-08: built from free public data only).
   # - NWS station guidance from the Iowa Environmental Mesonet MOS service (public domain, CORS): NBM short-range (NBS: numeric
   #   ceiling/visibility/sky %/gust/snow level) and GFS MOS (MAV: category codes). Newest run of each, 3-hourly, ~3 days.
   # - GFS by pressure level from Open-Meteo (free for non-commercial use, CC BY 4.0): cloud cover, temperature, RH, wind and height
@@ -1540,7 +1540,7 @@ if len(sys.argv)>2 and sys.argv[1]=='METEO':
     else: out['err']['om']='no position for '+P
   print(json.dumps(out,separators=(',',':')));sys.exit(0)
 if len(sys.argv)>4 and sys.argv[1]=='ROUTE':
-  # ROUTE <FROM> <TO> <YYYY-MM-DDTHH UTC> [hours 1-24, default 8]: route profile for the Meteogram tab (Joe 12-08, WeatherSpork-style, free data).
+  # ROUTE <FROM> <TO> <YYYY-MM-DDTHH UTC> [hours 1-24, default 8]: route profile for the Meteogram tab (Joe 12-08, free data).
   # 12 great-circle points FROM..TO with GFS height/temp/cloud/wind 1000-600 hPa every hour from the start hour (Open-Meteo, one call), terrain
   # under the centreline (Open-Meteo elevation, 41 points, ft), NBM guidance at both ends (IEM), AWC airports (OurAirports if AWC has none).
   # Fetch only; the page times each point from the departure and draws the profile. wx.js cmdRoute mirrors this (test_parity.mjs route-*).
@@ -3209,7 +3209,7 @@ function rPlane(){const el=$('v-plane');const now=new Date();
     $('sMsg').textContent=await saveSettings();$('hHome').textContent=S.home;loadWx(true)}}
 
 /* ---------- Meteogram (v8.39, Joe 12-08) ----------
-   WeatherSpork-style meteogram built ONLY from free public data (WeatherSpork is Joe's paid app: never scrape it).
+   MOS meteogram built ONLY from free public data (never scrape a paid weather service).
    METEO <id> (wx.py / wx.js): NWS station guidance from the Iowa Environmental Mesonet MOS service, NBM short range (NBS) and GFS MOS
    (MAV), newest run, 3-hourly for ~3 days; GFS cloud cover / temperature / RH / wind by pressure level from Open-Meteo; AWC airport
    (runways, variation). Codes as read here (checked against live METARs 12-08):
@@ -3357,7 +3357,7 @@ function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
         ${notes.map(n=>`<p class="alert small" style="margin:8px 0">${n}</p>`).join('')}
         <div class="mgwrap">${tbl}</div>
         <p class="mglg small"><span><i style="background:var(--mgcl);opacity:.75"></i>model cloud (darker = more)</span><span><i class="mgicek"></i>cloud at 0 to −15 °C: icing possible</span><span><i style="background:var(--blue);height:3px"></i>0 °C freezing level (dashed = second)</span><span><i style="background:var(--vfr);height:4px"></i>NWS ceiling (category color)</span><span>barbs: wind at 3k/6k/9k/12k ft</span></p></div>
-       <div class="card"><h3>About this meteogram</h3><p class="small" style="margin:0">Same idea as WeatherSpork’s MOS meteogram, built from free public data only. <b>NBM</b> (National Blend of Models) is the NWS guidance behind the official forecast and gives ceiling, visibility and gusts as numbers. <b>GFS MOS</b> (MAV) is the older statistical guidance WeatherSpork shows; it gives ceiling and visibility as ranges. Category, sky, ceiling, visibility, precipitation, surface wind and temperature come from the guidance you pick. The cloud picture, freezing levels and winds aloft come from the GFS model by pressure level; model cloud is a percentage at each height, not an exact base.</p>
+       <div class="card"><h3>About this meteogram</h3><p class="small" style="margin:0">A MOS meteogram built from free public data only. <b>NBM</b> (National Blend of Models) is the NWS guidance behind the official forecast and gives ceiling, visibility and gusts as numbers. <b>GFS MOS</b> (MAV) is the older statistical guidance; it gives ceiling and visibility as ranges. Category, sky, ceiling, visibility, precipitation, surface wind and temperature come from the guidance you pick. The cloud picture, freezing levels and winds aloft come from the GFS model by pressure level; model cloud is a percentage at each height, not an exact base.</p>
         <p class="note">Station guidance: NWS NBM and GFS MOS via the Iowa Environmental Mesonet (Iowa State University). Model: GFS via Open-Meteo.com (CC BY 4.0). Airport and runways: aviationweather.gov. Planning guidance only: brief with the TAF, AIRMETs and an official briefing before you go. Nothing above 12,500 ft is shown.</p></div>`}}
   else if(!MGbusy&&!MGmsg)body=`<div class="card empty">Tap Refresh to load the meteogram for ${esc(id)}.</div>`;
   el.innerHTML=vseg+head+body;bindMgView(el);
@@ -3367,7 +3367,7 @@ function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
   $('mgRef').onclick=()=>mgLoad(id,true)}
 
 /* ---------- Route profile (v8.40, Joe 12-08: "Build route profile") ----------
-   WeatherSpork-style cross-section along the Plan tab's From -> To, from free data only. wx.py / wx.js ROUTE <FROM> <TO> <start hour UTC> 12:
+   Cross-section along the Plan tab's From -> To, from free data only. wx.py / wx.js ROUTE <FROM> <TO> <start hour UTC> 12:
    GFS (Open-Meteo) height / temperature / cloud % / wind at 1000-600 hPa for 12 great-circle points, every hour for 12 h from the planned
    departure; terrain under the centreline (41 points); NBM at both ends (IEM). The page times each point from the departure at cruise TAS
    plus the model wind at the cruise altitude, then reads each point at its own hour. Departure can be moved +1..+6 h without a new fetch.
