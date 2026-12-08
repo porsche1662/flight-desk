@@ -10,8 +10,9 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-07b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-08a: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
+<meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -248,6 +249,37 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
 /* v8.17 tip 7: phone header = tail number, best runway, time, Refresh; the aircraft line is on the Airplane tab */
 @media(max-width:600px){header.top{padding-block:10px 8px}h1{font-size:34px}h1 small{display:none}.hbest{display:block;margin:6px 0 0}.clock{font-size:13px}.clock b{font-size:18px}.clock br{display:none}#wxAge{margin-left:6px}}
 @media(max-width:600px){nav#tabs button{padding:14px 6px 11px;font-size:15.5px}table{font-size:13px}th,td{padding:6px 4px}.clock{text-align:left}.days button{font-size:13px}}
+/* v8.39 Meteogram (Joe 12-08): WeatherSpork-style, free data only */
+:root{--mgcl:light-dark(#55657a,#c4d0dc)}
+.mgbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mgseg{display:inline-flex;border:1.5px solid var(--line);border-radius:999px;overflow:hidden}
+.mgseg button{font:600 15px var(--fb);background:var(--bg);border:0;padding:8px 14px;color:var(--muted);cursor:pointer;min-height:40px}
+.mgseg button+button{border-left:1.5px solid var(--line)}
+.mgseg button[aria-pressed=true]{background:var(--blue);color:#fff}
+.mgseg button:disabled{opacity:.45;cursor:default}
+.mgsum{margin:0 0 8px;padding:8px 12px;border-left:5px solid;background:var(--bg);border-radius:6px;font-size:16px}
+.mgwrap{overflow-x:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;border:1px solid var(--line);border-radius:10px;margin-top:8px;background:var(--bg)}
+table.mg{border-collapse:separate;border-spacing:0;width:max-content;table-layout:fixed;font-size:14px;line-height:1.25}
+table.mg th{position:sticky;left:0;z-index:2;background:var(--panel);width:86px;min-width:86px;max-width:86px;padding:6px 8px;text-align:left;font:700 13px/1.2 var(--fb);color:var(--ink);border-bottom:1px solid var(--line);border-right:1px solid var(--line);vertical-align:middle;white-space:normal}
+table.mg small{font-size:11px}
+table.mg th small{font-weight:500;color:var(--muted)}
+table.mg td{width:54px;min-width:54px;max-width:54px;padding:5px 2px;text-align:center;vertical-align:middle;border-bottom:1px solid var(--line);white-space:nowrap}
+table.mg td.mgd{border-left:2px solid var(--muted)}
+table.mg thead td{font-size:13px;line-height:1.2;background:var(--panel)}
+table.mg tr.mgsv th,table.mg tr.mgsv td{padding:0;vertical-align:top}
+table.mg tr.mgsv td{text-align:left}
+table.mg tr.mgsv svg{display:block}
+.mgax{position:relative;padding:4px 0 0 8px}.mgax svg{position:absolute;right:2px;top:0}
+table.mg tr.mgsep th,table.mg tr.mgsep td{background:var(--sunk)}
+table.mg tr.mgsep td{text-align:left;padding-left:8px}
+.mgcat{display:block;color:var(--oncat);font:800 12px/1 var(--fb);padding:7px 0;border-radius:4px;margin:0 2px}
+.mgp{position:relative;height:30px;margin:0 6px;display:flex;align-items:flex-end;justify-content:center}
+.mgp i{position:absolute;left:0;right:0;bottom:0;border-radius:3px 3px 0 0}
+.mgp b{position:relative;font-size:13px}
+.mglg{display:flex;flex-wrap:wrap;gap:6px 16px;margin:10px 0 0;color:var(--muted)}
+.mglg span{display:inline-flex;align-items:center;gap:6px}
+.mglg i{display:inline-block;width:18px;height:10px;border-radius:2px}
+.mglg i.mgicek{background:repeating-linear-gradient(45deg,var(--warn) 0 2px,transparent 2px 5px);border:1px solid var(--line)}
 </style>
 
 <header class="top band"><div class="wrap hrow">
@@ -255,10 +287,11 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
   <div class="clock"><b id="clkL">--:--</b> local · <b id="clkZ">----Z</b><br><span id="wxAge">weather not loaded</span> <button class="btn sm" id="refresh" type="button">Refresh</button> <button class="btn sm" id="nightBtn" type="button" title="Night colors: auto after sunset at your airport, on or off">Night: auto</button></div>
 </div></header>
 <nav id="tabs" class="band" role="tablist">
-  <span id="navCat" class="navcat" aria-live="polite"></span><button data-t="today" role="tab">Today</button><button data-t="plan" role="tab">Plan</button><button data-t="fuel" role="tab">Fuel</button><button data-t="wb" role="tab">W&amp;B</button><button data-t="check" role="tab">Checklists</button><button data-t="wind" role="tab">Wind</button><button data-t="appr" role="tab">Approach</button><button data-t="plane" role="tab">Airplane</button>
+  <span id="navCat" class="navcat" aria-live="polite"></span><button data-t="today" role="tab">Today</button><button data-t="meteo" role="tab">Meteogram</button><button data-t="plan" role="tab">Plan</button><button data-t="fuel" role="tab">Fuel</button><button data-t="wb" role="tab">W&amp;B</button><button data-t="check" role="tab">Checklists</button><button data-t="wind" role="tab">Wind</button><button data-t="appr" role="tab">Approach</button><button data-t="plane" role="tab">Airplane</button>
 </nav>
 <main class="band"><div class="wrap">
 <section id="v-today" data-v></section>
+<section id="v-meteo" data-v hidden></section>
 <section id="v-wind" data-v hidden></section>
 <section id="v-appr" data-v hidden></section>
 <section id="v-plan" data-v hidden></section>
@@ -329,7 +362,9 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
   const shard = (s, n) => { let h = 0; for (const ch of String(s).slice(-3)) h = (h * 31 + ch.charCodeAt(0)) % 2147483647; return h % n; };
 
   /* ---------- network ---------- */
-  async function http(url, t) {
+  /* acc: wx.py g()/g2() send Accept: application/json (its H headers). api.weather.gov keys its cache on Accept: without it the
+     7-day forecast came back hours stale (12-08: updated 07:46Z vs 16:16Z), so g/g2 send the same header (CORS-safelisted, no preflight). */
+  async function http(url, t, acc) {
     let u = url;
     if (cfg.relay && NOCORS.has(new URL(url).hostname)) {
       if (/REPLACE/.test(cfg.relay)) throw new Error('weather relay not set up yet (RELAY_URL in build_site.py)');
@@ -338,7 +373,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
     const ac = typeof AbortController === 'function' ? new AbortController() : null;
     const tm = ac ? setTimeout(() => ac.abort(), t * 1000) : 0;
     try {
-      const r = await fetch(u, { headers: cfg.headers, signal: ac ? ac.signal : undefined, credentials: 'omit' });
+      const r = await fetch(u, { headers: acc ? { Accept: acc, ...cfg.headers } : cfg.headers, signal: ac ? ac.signal : undefined, credentials: 'omit' });
       const body = await r.text();
       return { status: r.status, reason: r.statusText || REASONS[r.status] || '', body };
     } catch (e) {
@@ -352,7 +387,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
     let er = '';
     for (let k = 0; k < 2; k++) {
       try {
-        const r = await http(u, t || 20);
+        const r = await http(u, t || 20, 'application/json');
         if (r.status >= 400) { const m = clip(httpErr(r), 120); if (r.status < 500) return { _err: m }; er = m; continue; }
         return pyLoads(r.body);
       } catch (e) { er = clip(msg(e), 120); }
@@ -364,7 +399,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
     let er = '';
     for (let k = 0; k < (n || 2); k++) {
       try {
-        const r = await http(u, 20);
+        const r = await http(u, 20, 'application/json');
         if (r.status >= 400) throw new Error(httpErr(r));
         return r.body.trim() ? JSON.parse(r.body) : [];
       } catch (e) { er = clip(msg(e), 120); }
@@ -1017,6 +1052,70 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
     return out;
   }
 
+  /* ---------- METEO <id>: Meteogram tab data (Joe 12-08), port of wx.py METEO ----------
+     NBM (NBS) + GFS MOS (MAV) station guidance from the Iowa Environmental Mesonet (CORS, called directly), GFS by pressure level +
+     surface from Open-Meteo (direct), AWC airport through the relay; OurAirports (data/) when AWC has no airport. Fetch only. */
+  const MOSK = { NBS: ['tmp', 'dpt', 'wdr', 'wsp', 'gst', 'sky', 'cig', 'vis', 'lcb', 'p06', 't03', 'psn', 'pzr', 'ppl', 'pra', 'slv', 's06', 'i06'],
+    GFS: ['tmp', 'dpt', 'wdr', 'wsp', 'cld', 'cig', 'vis', 'obv', 'p06', 'pos', 'poz', 'typ', 't06'] };
+  async function cmdMeteo(id) {
+    const P = ID.test(id) ? id : '';
+    const out = { ok: 1, id: P, err: {} };
+    if (!P) return out;
+    const STA = P.length === 4 ? P : 'K' + P;
+    async function mos(m) {
+      const d = await g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=' + STA + '&model=' + m, 25);
+      if (!isDict(d)) return { _err: 'bad reply' };
+      if ('_err' in d) return { _err: d._err };
+      const rows = (Array.isArray(d.data) ? d.data : []).filter(r => isDict(r) && r.runtime_utc && r.ftime_utc);
+      if (!rows.length) return { _err: 'no ' + m + ' guidance for ' + STA };
+      const run = rows.reduce((mx, r) => (r.runtime_utc > mx ? r.runtime_utc : mx), '');
+      const sel = rows.filter(r => r.runtime_utc === run).sort((x, y) => (x.ftime_utc < y.ftime_utc ? -1 : x.ftime_utc > y.ftime_utc ? 1 : 0));
+      return { run: run.slice(0, 13), r: sel.map(r => { const o = { t: r.ftime_utc.slice(0, 13) };
+        for (const k of MOSK[m]) { const v = gt(r, k); o[k] = typeof v === 'string' ? v.trim() : v; } return o; }) };
+    }
+    async function apt() {
+      let r = null;
+      for (const i of [P].concat(P.length === 3 ? ['K' + P] : [])) {
+        r = await g(W + 'airport?ids=' + i + '&format=json');
+        if (Array.isArray(r) && r.length) return [pick(r[0], ['icaoId', 'name', 'elev', 'lat', 'lon', 'magdec', 'runways']), null];
+      }
+      return [null, (isDict(r) ? r._err : null) || 'aviationweather.gov has no airport ' + P];
+    }
+    const [mn, mg, [a, e]] = await Promise.all([mos('NBS'), mos('GFS'), apt()]);
+    out.mos = { NBS: mn, GFS: mg };
+    out.sta = STA; out.apt = a;
+    if (e) out.err.apt = e;
+    let pos = a && a.lat !== null && a.lon !== null ? [a.lat, a.lon] : null;
+    if (!a) {
+      try {
+        const inf = (await oaInfo(P)) || (P.length === 3 ? await oaInfo('K' + P) : null);
+        out.oa = inf;
+        if (inf) pos = [inf.lat, inf.lon];
+      } catch (ex) { out.err.oa = clip(msg(ex), 100); }
+    }
+    if (pos) {
+      const L = [1000, 975, 950, 925, 900, 850, 800, 750, 700, 650, 600];
+      const KL = [['z', 'geopotential_height'], ['tc', 'temperature'], ['rh', 'relative_humidity'], ['cl', 'cloud_cover'], ['ws', 'wind_speed'], ['wd', 'wind_direction']];
+      const KS = [['t2', 'temperature_2m'], ['td', 'dew_point_2m'], ['w10', 'wind_speed_10m'], ['d10', 'wind_direction_10m'], ['g10', 'wind_gusts_10m'], ['vis', 'visibility'], ['cc', 'cloud_cover'], ['fzl', 'freezing_level_height']];
+      const v = L.flatMap(l => KL.map(([, k]) => k + '_' + l + 'hPa')).join(',') + ',' + KS.map(([, k]) => k).join(',');
+      const o = await g('https://api.open-meteo.com/v1/gfs?latitude=' + pyFloat(pos[0]).toFixed(4) + '&longitude=' + pyFloat(pos[1]).toFixed(4) + '&hourly=' + v + '&wind_speed_unit=kn&timezone=GMT&forecast_days=4', 30);
+      if (isDict(o) && !o._err && isDict(o.hourly)) {
+        const h = o.hourly, tm = Array.isArray(h.time) ? h.time : [];
+        const col = (k, j) => { const c = Array.isArray(h[k]) ? h[k] : []; return j < c.length ? c[j] : null; };
+        const H3 = new Set(['00', '03', '06', '09', '12', '15', '18', '21']);
+        out.om = { elev: gt(o, 'elevation'), L, h: [] };
+        tm.forEach((t, j) => {
+          if (!H3.has(String(t).slice(11, 13))) return;
+          const q = { t: String(t).slice(0, 13) };
+          for (const [s, k] of KS) q[s] = col(k, j);
+          for (const [s, k] of KL) q[s] = L.map(l => col(k + '_' + l + 'hPa', j));
+          out.om.h.push(q);
+        });
+      } else out.err.om = (isDict(o) ? o._err || o.reason : null) || 'no model data';
+    } else out.err.om = 'no position for ' + P;
+    return out;
+  }
+
   /* ---------- entry point: 10-min result cache per argument list, like the Composio path ---------- */
   function run(a) {
     const c = a[0];
@@ -1025,6 +1124,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
     if (a.length > 1 && c === 'RELAY') return cmdRelay(a[1]);
     if (a.length > 2 && c === 'TRAF') return cmdTraf(a[1], a[2]);
     if (a.length > 1 && c === 'PLATES') return cmdPlates(a[1]);
+    if (a.length > 1 && c === 'METEO') return cmdMeteo(a[1]);
     return cmdMain(a);
   }
   const RES = new Map(), FLY = new Map();
@@ -1050,6 +1150,7 @@ input.mini{width:4.6em;padding:5px 6px;text-align:right}
 # (with the icing profile: 'area' = every METAR station within 100 nm for the Live weather card)
 # 'N' = also find the nearest TAF to that airport (AWC bbox) when it has none. Office "-" = the NWS office (cwa) for that airport's point.
 # Also: FIND <words> = airport search (OurAirports public-domain list, cached in the sandbox); NEAR <lat> <lon> = nearest airports to a GPS fix; RELAY <channel> = newest Shortcut position on ntfy.sh + nearest airports.
+# METEO <id> = Meteogram tab data: NBM + GFS MOS station guidance (Iowa Environmental Mesonet) + GFS cloud/temp/wind by level (Open-Meteo).
 # Public data only: aviationweather.gov (METAR, TAF, airport, AIRMET/SIGMET, G-AIRMET), api.weather.gov (AFD, point forecasts),
 # api.open-meteo.com GFS pressure-level winds (the NWS FB winds-aloft tables were discontinued in 2026, SCN26-47).
 import json,sys,urllib.request,urllib.error,concurrent.futures as cf,re
@@ -1288,6 +1389,59 @@ if len(sys.argv)>2 and sys.argv[1]=='PLATES':
       except Exception as e: out['apt'],out['metar']=[],[];out['err']['apt']=str(e)[:150]
       try: out['rwe']=fr.result()
       except Exception as e: out['rwe']=[];out['err']['rwe']=str(e)[:150]
+  print(json.dumps(out,separators=(',',':')));sys.exit(0)
+if len(sys.argv)>2 and sys.argv[1]=='METEO':
+  # METEO <id>: Meteogram tab (Joe 12-08: WeatherSpork-style, built from free public data only, never WeatherSpork itself).
+  # - NWS station guidance from the Iowa Environmental Mesonet MOS service (public domain, CORS): NBM short-range (NBS: numeric
+  #   ceiling/visibility/sky %/gust/snow level) and GFS MOS (MAV: category codes). Newest run of each, 3-hourly, ~3 days.
+  # - GFS by pressure level from Open-Meteo (free for non-commercial use, CC BY 4.0): cloud cover, temperature, RH, wind and height
+  #   1000-600 hPa (top ~13,800 ft; the page shows nothing above 12,500) + surface fields, every 3 h for 4 days from 00Z today.
+  # - aviationweather.gov airport (position, elevation in m, runways, variation for crosswind); OurAirports if AWC has none.
+  # Fetch only; the page decodes and draws. wx.js (standalone) mirrors this exactly (test_parity.mjs case meteo-*).
+  P=sys.argv[2] if re.fullmatch(r'[A-Z0-9]{3,4}',sys.argv[2]) else ''
+  out={'ok':1,'id':P,'err':{}}
+  if P:
+    STA=P if len(P)==4 else 'K'+P
+    MK={'NBS':['tmp','dpt','wdr','wsp','gst','sky','cig','vis','lcb','p06','t03','psn','pzr','ppl','pra','slv','s06','i06'],
+        'GFS':['tmp','dpt','wdr','wsp','cld','cig','vis','obv','p06','pos','poz','typ','t06']}
+    def mos(m):
+      d=g('https://mesonet.agron.iastate.edu/api/1/mos.json?station=%s&model=%s'%(STA,m),25)
+      if not isinstance(d,dict): return {'_err':'bad reply'}
+      if '_err' in d: return {'_err':d['_err']}
+      rows=[r for r in (d.get('data') or []) if isinstance(r,dict) and r.get('runtime_utc') and r.get('ftime_utc')]
+      if not rows: return {'_err':'no %s guidance for %s'%(m,STA)}
+      run=max(r['runtime_utc'] for r in rows)
+      rows=sorted([r for r in rows if r['runtime_utc']==run],key=lambda r:r['ftime_utc'])
+      return {'run':run[:13],'r':[dict([('t',r['ftime_utc'][:13])]+[(k,r.get(k).strip() if isinstance(r.get(k),str) else r.get(k)) for k in MK[m]]) for r in rows]}
+    def apt():
+      for i in [P]+(['K'+P] if len(P)==3 else []):
+        r=g(W+'airport?ids='+i+'&format=json')
+        if isinstance(r,list) and r: return {k:r[0].get(k) for k in ('icaoId','name','elev','lat','lon','magdec','runways')},None
+      return None,(r.get('_err') if isinstance(r,dict) else None) or 'aviationweather.gov has no airport '+P
+    with cf.ThreadPoolExecutor(3) as x:
+      fn,fg,fa=x.submit(mos,'NBS'),x.submit(mos,'GFS'),x.submit(apt)
+      out['mos']={'NBS':fn.result(),'GFS':fg.result()}
+      a,e=fa.result()
+    out['sta']=STA;out['apt']=a
+    if e: out['err']['apt']=e
+    pos=(a['lat'],a['lon']) if a and a.get('lat') is not None and a.get('lon') is not None else None
+    if not a:
+      try:
+        inf=oa_info(P) or (oa_info('K'+P) if len(P)==3 else None)
+        out['oa']=inf
+        if inf: pos=(inf['lat'],inf['lon'])
+      except Exception as ex: out['err']['oa']=str(ex)[:100]
+    if pos:
+      L=[1000,975,950,925,900,850,800,750,700,650,600]
+      KL=(('z','geopotential_height'),('tc','temperature'),('rh','relative_humidity'),('cl','cloud_cover'),('ws','wind_speed'),('wd','wind_direction'))
+      KS=(('t2','temperature_2m'),('td','dew_point_2m'),('w10','wind_speed_10m'),('d10','wind_direction_10m'),('g10','wind_gusts_10m'),('vis','visibility'),('cc','cloud_cover'),('fzl','freezing_level_height'))
+      v=','.join(k+'_%dhPa'%l for l in L for _,k in KL)+','+','.join(k for _,k in KS)
+      o=g('https://api.open-meteo.com/v1/gfs?latitude=%.4f&longitude=%.4f&hourly=%s&wind_speed_unit=kn&timezone=GMT&forecast_days=4'%(float(pos[0]),float(pos[1]),v),30)
+      if isinstance(o,dict) and not o.get('_err') and isinstance(o.get('hourly'),dict):
+        h=o['hourly'];tm=h.get('time') or [];col=lambda k,j:(h.get(k) or [])[j] if j<len(h.get(k) or []) else None
+        out['om']={'elev':o.get('elevation'),'L':L,'h':[dict([('t',t[:13])]+[(s,col(k,j)) for s,k in KS]+[(s,[col(k+'_%dhPa'%l,j) for l in L]) for s,k in KL]) for j,t in enumerate(tm) if t[11:13] in ('00','03','06','09','12','15','18','21')]}
+      else: out['err']['om']=(o.get('_err') or o.get('reason') if isinstance(o,dict) else None) or 'no model data'
+    else: out['err']['om']='no position for '+P
   print(json.dumps(out,separators=(',',':')));sys.exit(0)
 ids=','.join(A); tids=','.join(T)
 with cf.ThreadPoolExecutor(8) as x:
@@ -2868,11 +3022,167 @@ function rPlane(){const el=$('v-plane');const now=new Date();
     S.home=h;if(px)S.proxy[h]=px;else delete S.proxy[h];S.office=of;const n=id=>Math.max(0,+$(id).value||0);S.mins={ceil:n('sCeil'),vis:n('sVis'),xw:n('sXw'),tw:n('sTw'),wind:n('sWind'),gust:n('sGust')};
     $('sMsg').textContent=await saveSettings();$('hHome').textContent=S.home;loadWx(true)}}
 
+/* ---------- Meteogram (v8.39, Joe 12-08) ----------
+   WeatherSpork-style meteogram built ONLY from free public data (WeatherSpork is Joe's paid app: never scrape it).
+   METEO <id> (wx.py / wx.js): NWS station guidance from the Iowa Environmental Mesonet MOS service, NBM short range (NBS) and GFS MOS
+   (MAV), newest run, 3-hourly for ~3 days; GFS cloud cover / temperature / RH / wind by pressure level from Open-Meteo; AWC airport
+   (runways, variation). Codes as read here (checked against live METARs 12-08):
+   NBS: CIG hundreds of ft AGL (-88 = no ceiling), VIS tenths of sm (100 = 10), SKY %, GST kt, SLV snow level hundreds of ft MSL,
+        P06 6-h precip chance %, PSN/PZR conditional snow / freezing-rain %, T03 3-h thunder %.
+   MAV: CIG 1-8 and VIS 1-7 category codes, CLD CL/FW/SC/BK/OV, OBV BR/FG/HZ/BL, POS/POZ conditional snow / freezing %, T06 "thunder/severe".
+   Both: TMP/DPT °F (shown °C), WDR true degrees (shown magnetic), WSP/GST kt. Nothing above 12,500 ft (Joe 12-07): the cloud picture
+   stops at 12,000 ft MSL and a freezing level higher than 12,500 reads "above 12.5k". */
+let MG=LS.get('n224-meteo',{})||{},MGbusy='',MGmsg='',MGtried={};
+const MGS={id:'',m:'NBS',...(LS.get('n224-meteo-set',{})||{})};const saveMGS=()=>LS.set('n224-meteo-set',MGS);
+const MGCW=54,MGRH=15,MGTOP=12000,MGPT=10;
+const mgId=()=>okId(MGS.id||'')?MGS.id:HERE();
+async function fetchMeteo(id,refresh){if(window.__WX_MOCK){await sleep(200);return clone((window.__METEO_MOCK||{})[id]||{ok:1,id,err:{om:'no test data for '+id}})}return runWx(['METEO',id],refresh)}
+function mgPrune(){const keep=new Set([mgId(),HERE(),S.home]);Object.keys(MG).sort((a,b)=>(MG[b].at||0)-(MG[a].at||0)).slice(4).forEach(k=>{if(!keep.has(k))delete MG[k]})}
+async function mgLoad(id,refresh){if(!okId(id)){MGmsg='Enter a 3–4 character airport ID.';if(tab==='meteo')rMeteo();return}
+  MGbusy=id;MGtried[id]=1;MGmsg='';if(tab==='meteo')rMeteo();
+  try{const d=await fetchMeteo(id,refresh);d.at=d.at||Date.now();MG[id]=d;mgPrune();LS.set('n224-meteo',MG)}
+  catch(e){MGmsg=errText(e).replace(/^Weather fetch failed/,'Meteogram fetch failed')}
+  MGbusy='';if(tab==='meteo')rMeteo()}
+const mgDate=k=>new Date(Date.parse(k+':00:00Z'));
+const mgC=f=>f==null?null:(f-32)*5/9;
+const mgRH=(t,d)=>t==null||d==null?null:Math.max(1,Math.min(100,Math.round(100*Math.exp(17.625*d/(243.04+d)-17.625*t/(243.04+t)))));
+const mgSky=p=>p==null?null:p<6?'CLR':p<=25?'FEW':p<=50?'SCT':p<=87?'BKN':'OVC';
+const MGCLD={CL:'CLR',FW:'FEW',SC:'SCT',BK:'BKN',OV:'OVC'};
+const MGCIG=[null,['<200',100],['200–400',300],['500–900',700],['1–1.9k',1500],['2–3k',2500],['3.1–6.5k',5000],['6.6–12k',9000],['none',null]];
+const MGVIS=[null,['<½',.25],['½–1',.75],['1–2',1.5],['2–3',2.5],['3–5',4],['6',6],['6+',10]];
+const mgK=ft=>ft==null?'':ft<1000?String(Math.max(0,Math.round(ft/100)*100)):(Math.round(ft/100)/10).toFixed(1).replace(/\.0$/,'')+'k';
+const mgHr=d=>{const h=d.getHours();return(h%12||12)+(h<12?'a':'p')};
+/* model column profile: surface (model ground) + every pressure level above it, sorted by height (ft MSL) */
+function mgProf(h,elevM){if(!h)return[];const g=elevM==null?null:elevM*3.28084,L=[];
+  if(h.t2!=null&&g!=null)L.push({ft:g,t:h.t2,cl:null,sfc:1});
+  (h.z||[]).forEach((z,i)=>{if(z==null)return;const ft=z*3.28084;if(g!=null&&ft<=g+30)return;L.push({ft,t:(h.tc||[])[i],cl:(h.cl||[])[i],rh:(h.rh||[])[i],ws:(h.ws||[])[i],wd:(h.wd||[])[i]})});
+  return L.sort((a,b)=>a.ft-b.ft)}
+function mgAt(L,ft,k){let lo=null,hi=null;for(const p of L){if(p[k]==null)continue;if(p.ft<=ft)lo=p;else{hi=p;break}}
+  if(lo&&hi)return lo[k]+(hi[k]-lo[k])*(ft-lo.ft)/(hi.ft-lo.ft);const q=hi||lo;return q?q[k]:null}
+function mgWind(L,ft){const U=L.filter(p=>p.ws!=null&&p.wd!=null&&!p.sfc).map(p=>{const r=p.wd*Math.PI/180;return{ft:p.ft,u:-p.ws*Math.sin(r),v:-p.ws*Math.cos(r)}});
+  const u=mgAt(U,ft,'u'),v=mgAt(U,ft,'v');return u==null||v==null?null:{s:Math.hypot(u,v),d:(Math.atan2(-u,-v)*180/Math.PI+360)%360}}
+/* freezing levels: every height where the model temperature crosses 0 °C going up; sfc = already at or below 0 °C at the ground */
+function mgFz(L){const P=L.filter(p=>p.t!=null),lv=[];if(!P.length)return{sfc:false,lv,ok:false};
+  for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a.t>0)!==(b.t>0))lv.push(a.ft+(b.ft-a.ft)*a.t/(a.t-b.t))}
+  return{sfc:P[0].t<=0,lv,ok:true}}
+/* lowest model layer with >= 60 % cloud (used only when the airport has no NWS station guidance) */
+function mgModelCig(L,fieldFt){for(const p of L)if(!p.sfc&&p.cl!=null&&p.cl>=60&&p.ft>fieldFt+50)return p.ft-fieldFt;return null}
+function mgCols(d,m){const om=d.om||{},H={};for(const h of om.h||[])H[h.t]=h;
+  const mos=(d.mos||{})[m],rows=mos&&Array.isArray(mos.r)?mos.r:[];const now=Date.now()-90*60e3,end=Date.now()+75*3600e3;
+  const fieldFt=d.apt&&num(d.apt.elev)!=null?ftOf(+d.apt.elev):d.oa&&d.oa.elev_ft!=null?d.oa.elev_ft:om.elev!=null?ftOf(om.elev):0;
+  const base=k=>{const h=H[k]||null,L=mgProf(h,om.elev);return{t:k,date:mgDate(k),h,L,fz:mgFz(L)}};
+  if(rows.length)return{fieldFt,src:m,run:mos.run,cols:rows.filter(r=>mgDate(r.t).getTime()>=now).map(r=>{const c=base(r.t);
+    if(m==='NBS'){const cg=num(r.cig),vs=num(r.vis);c.ceil=cg==null?{ft:null,txt:'–'}:cg<0?{ft:null,none:1,txt:'none'}:{ft:cg*100,txt:cg*100>ALT_TOP?'12.5k+':mgK(cg*100)};
+      c.vis=vs==null?{mi:null,txt:'–'}:{mi:vs/10,txt:vs>=100?'10+':vs<30?(vs/10).toFixed(1).replace(/\.0$/,''):String(Math.round(vs/10))};
+      c.sky={code:mgSky(num(r.sky)),pct:num(r.sky)};c.gst=num(r.gst);c.snow=num(r.psn);c.frz=num(r.pzr);c.thu=num(r.t03);c.slv=num(r.slv)!=null?num(r.slv)*100:null}
+    else{const ci=MGCIG[r.cig]||null,vi=MGVIS[r.vis]||null;c.ceil=ci?{ft:ci[1],none:r.cig===8,txt:ci[0],cat:1}:{ft:null,txt:'–'};c.vis=vi?{mi:vi[1],txt:vi[0]}:{mi:null,txt:'–'};
+      c.sky={code:MGCLD[r.cld]||null,pct:null};c.gst=null;c.snow=num(r.pos);c.frz=num(r.poz);const tt=/^(\d+)/.exec(String(r.t06||''));c.thu=tt?+tt[1]:null;c.obv=r.obv&&r.obv!=='N'?r.obv:''}
+    c.p06=num(r.p06);c.wdir=num(r.wdr);c.wspd=num(r.wsp);c.tc=mgC(num(r.tmp));c.dc=mgC(num(r.dpt));
+    c.cat=c.ceil.ft==null&&!c.ceil.none&&c.vis.mi==null?null:cat(c.ceil.none?null:c.ceil.ft,c.vis.mi);return c})};
+  /* no NWS station guidance here: model-only columns (GFS ceilings from cloud layers, model visibility) */
+  return{fieldFt,src:'MOD',run:null,cols:(om.h||[]).filter(h=>{const t=mgDate(h.t).getTime();return t>=now&&t<=end}).map(h=>{const c=base(h.t);
+    const cg=mgModelCig(c.L,fieldFt),vs=h.vis!=null?h.vis/1609.34:null;c.ceil=cg==null?{ft:null,none:1,txt:h.cc!=null&&h.cc>=60?'12.5k+':'none'}:{ft:cg,txt:cg>ALT_TOP?'12.5k+':mgK(cg)};
+    c.vis={mi:vs,txt:vs==null?'–':vs>=10?'10+':vs<3?vs.toFixed(1).replace(/\.0$/,''):String(Math.round(vs))};c.sky={code:mgSky(h.cc),pct:h.cc};
+    c.gst=h.g10;c.wdir=h.d10;c.wspd=h.w10;c.tc=h.t2;c.dc=h.td;c.p06=null;c.cat=cat(cg,vs);return c})}}
+/* one SVG wind barb (north up, staff toward where the wind comes from; 50 kt pennant, 10 kt barb, 5 kt half) */
+function mgBarb(x,y,dir,kt,col){if(dir==null||kt==null)return'';const s=Math.round(kt/5)*5;if(s<3)return`<circle cx="${x}" cy="${y}" r="3.2" fill="none" stroke="${col}" stroke-width="1.4"/>`;
+  const r=dir*Math.PI/180,ux=Math.sin(r),uy=-Math.cos(r),px=-uy,py=ux,Ls=17;let o=`<line x1="${x}" y1="${y}" x2="${(x+ux*Ls).toFixed(1)}" y2="${(y+uy*Ls).toFixed(1)}"/>`;
+  let left=s,pos=Ls;const pt=k=>[(x+ux*k).toFixed(1),(y+uy*k).toFixed(1)];
+  while(left>=50){const[a,b]=pt(pos),[c2,d2]=pt(pos-4);o+=`<polygon points="${a},${b} ${(+a+px*8+ux*2).toFixed(1)},${(+b+py*8+uy*2).toFixed(1)} ${c2},${d2}" fill="${col}"/>`;pos-=5;left-=50}
+  while(left>=10){const[a,b]=pt(pos);o+=`<line x1="${a}" y1="${b}" x2="${(+a+px*8+ux*2.5).toFixed(1)}" y2="${(+b+py*8+uy*2.5).toFixed(1)}"/>`;pos-=3;left-=10}
+  if(left>=5){if(pos===Ls)pos-=3;const[a,b]=pt(pos);o+=`<line x1="${a}" y1="${b}" x2="${(+a+px*4.5+ux*1.3).toFixed(1)}" y2="${(+b+py*4.5+uy*1.3).toFixed(1)}"/>`}
+  return`<g stroke="${col}" stroke-width="1.5" stroke-linecap="round">${o}</g>`}
+function mgSvg(G,vr){const n=G.cols.length,W2=n*MGCW,alts=[];for(let a=MGTOP;a>=1000;a-=1000)if(a>G.fieldFt+300)alts.push(a);
+  if(!alts.length)return{svg:'',lab:'',h:0};const H2=alts.length*MGRH+MGPT,top=MGTOP+500,yOf=ft=>(top-ft)/1000*MGRH+MGPT,bot=alts[alts.length-1]-500;
+  let cells='',ice='',fz1=[],fz2=[],ceil='',barbs='';
+  G.cols.forEach((c,i)=>{const x=i*MGCW;
+    for(const a of alts){const cl=mgAt(c.L,a,'cl'),t=mgAt(c.L,a,'t'),y=yOf(a+500);
+      if(cl!=null&&cl>=5)cells+=`<rect x="${x}" y="${y}" width="${MGCW}" height="${MGRH}" fill="var(--mgcl)" fill-opacity="${Math.min(.9,cl/100*.9).toFixed(2)}"/>`;
+      if(cl!=null&&cl>=50&&t!=null&&t<=0&&t>=-15)ice+=`<rect x="${x}" y="${y}" width="${MGCW}" height="${MGRH}" fill="url(#mgIce)"/>`}
+    const lv=c.fz.lv.filter(f=>f>G.fieldFt&&f>=bot&&f<=MGTOP+500),cx=x+MGCW/2;
+    fz1.push(lv[0]!=null?[cx,yOf(lv[0])]:null);fz2.push(lv[1]!=null?[cx,yOf(lv[1])]:null);
+    if(c.ceil&&c.ceil.ft!=null){const msl=c.ceil.ft+G.fieldFt;if(msl<=MGTOP+500&&msl>=bot)ceil+=`<line x1="${x+6}" x2="${x+MGCW-6}" y1="${yOf(msl).toFixed(1)}" y2="${yOf(msl).toFixed(1)}" stroke="${catCol(c.cat)}" stroke-width="4" stroke-linecap="round"/>`}
+    for(const a of [3000,6000,9000,12000])if(alts.includes(a)){const w=mgWind(c.L,a);if(w)barbs+=mgBarb(cx,yOf(a),vr==null?w.d:(w.d+vr+360)%360,w.s,'var(--ink)')}});
+  const line=(P,dash)=>{let o='',seg=[];const flush=()=>{if(seg.length>1)o+=`<polyline points="${seg.map(p=>p[0]+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2.5"${dash?' stroke-dasharray="6 4"':''}/>`;else if(seg.length===1)o+=`<circle cx="${seg[0][0]}" cy="${seg[0][1].toFixed(1)}" r="3" fill="var(--blue)"/>`;seg=[]};
+    for(const p of P){if(p)seg.push(p);else flush()}flush();return o};
+  const grid=alts.map(a=>`<line x1="0" x2="${W2}" y1="${yOf(a+500)}" y2="${yOf(a+500)}" stroke="var(--line)" stroke-width=".6"/>`).join('');
+  const days=G.cols.map((c,i)=>i&&c.date.getDate()!==G.cols[i-1].date.getDate()?`<line x1="${i*MGCW}" x2="${i*MGCW}" y1="0" y2="${H2}" stroke="var(--muted)" stroke-width="1.5"/>`:'').join('');
+  const svg=`<svg width="${W2}" height="${H2}" viewBox="0 0 ${W2} ${H2}" role="img" aria-label="Cloud cover by altitude, freezing level and winds aloft, 1,000 to 12,000 ft MSL"><defs><pattern id="mgIce" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--warn)" stroke-width="2"/></pattern></defs>${grid}${cells}${ice}${days}${ceil}${line(fz2,1)}${line(fz1,0)}${barbs}</svg>`;
+  const lab=`<svg width="30" height="${H2}" aria-hidden="true">${alts.map(a=>`<text x="28" y="${(yOf(a)+4).toFixed(1)}" text-anchor="end" font-size="11" font-weight="600" fill="var(--muted)" font-family="Inter,system-ui,sans-serif">${a/1000}k</text>`).join('')}</svg>`;
+  return{svg,lab,h:H2}}
+function mgTempSvg(G){const n=G.cols.length,W2=n*MGCW,H2=64,T=G.cols.flatMap(c=>[c.tc,c.dc]).filter(v=>v!=null);if(!T.length)return'';
+  let lo=Math.floor(Math.min(...T))-2,hi=Math.ceil(Math.max(...T))+2;if(hi-lo<8){const m=(hi+lo)/2;lo=Math.floor(m-4);hi=Math.ceil(m+4)}
+  const y=v=>((hi-v)/(hi-lo)*(H2-8)+4).toFixed(1),pl=(k,col)=>{const P=G.cols.map((c,i)=>c[k]==null?null:`${i*MGCW+MGCW/2},${y(c[k])}`).filter(Boolean);return P.length?`<polyline points="${P.join(' ')}" fill="none" stroke="${col}" stroke-width="2.4"/>${P.map(p=>`<circle cx="${p.split(',')[0]}" cy="${p.split(',')[1]}" r="2.6" fill="${col}"/>`).join('')}`:''};
+  const z=lo<0&&hi>0?`<line x1="0" x2="${W2}" y1="${y(0)}" y2="${y(0)}" stroke="var(--blue)" stroke-dasharray="4 4" stroke-width="1"/>`:'';
+  return`<svg width="${W2}" height="${H2}" role="img" aria-label="Temperature and dew point">${z}${pl('dc','var(--vfr)')}${pl('tc','var(--ifr)')}</svg>`}
+function mgSummary(G,id){const C=G.cols.filter(c=>c.cat&&c.date.getTime()<=Date.now()+24*3600e3);if(!C.length)return'';
+  const worst=C.reduce((w,c)=>CAT_ORDER[c.cat]>CAT_ORDER[w.cat]?c:w,C[0]),first=C.find(c=>c.cat!=='VFR');
+  const when=c=>`${fD(c.date).split(',')[0]} ${mgHr(c.date)}`;
+  return`<p class="mgsum" style="border-color:${catCol(worst.cat)}"><b style="color:${catCol(worst.cat)}">Next 24 h at ${esc(id)}: ${worst.cat==='VFR'?'VFR throughout':'worst '+esc(worst.cat)+' around '+esc(when(worst))}</b>${first&&worst.cat!=='VFR'?`<span class="small muted"> · first below VFR ${esc(when(first))}${first.ceil&&first.ceil.ft!=null?' (ceiling '+esc(first.ceil.txt)+')':''}</span>`:''}</p>`}
+function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
+  if(!MGbusy&&!MGtried[id]&&(!d||Date.now()-(d.at||0)>3600e3)){mgLoad(id,false);return}
+  const chips=[...new Set([HERE(),S.home,P&&okId(P.from)?P.from:'',P&&okId(P.to)?P.to:''].filter(okId))];
+  const avail=k=>d&&d.mos&&d.mos[k]&&Array.isArray(d.mos[k].r)&&d.mos[k].r.length;
+  const m=d?(avail(MGS.m)?MGS.m:avail('NBS')?'NBS':avail('GFS')?'GFS':MGS.m):MGS.m;
+  const head=`<div class="card"><div class="route-h"><h2 style="margin:0">Meteogram · ${esc(id)}</h2><span class="tag">every 3 h · ~3 days · to 12,000 ft</span></div>
+   <div class="mgbar" style="margin-top:12px">${chips.map(c=>`<button class="btn sm${c===id?' on':''}" type="button" data-mgid="${esc(c)}">${esc(c)}${c===HERE()?' · here':c===S.home?' · home':''}</button>`).join('')}
+   <form id="mgForm" class="mgbar" style="gap:6px;margin:0"><input id="mgIn" style="width:7.2em" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Any ID" aria-label="Airport ID"><button class="btn sm" type="submit">Show</button></form></div>
+   <div class="mgbar" style="margin-top:10px"><span class="mgseg" role="group" aria-label="NWS guidance">${[['NBS','NBM blend'],['GFS','GFS MOS']].map(([k,t])=>`<button type="button" data-mgm="${k}" aria-pressed="${m===k}"${d&&!avail(k)?' disabled title="No '+t+' guidance for this airport"':''}>${t}</button>`).join('')}</span>
+   <button class="btn sm" type="button" id="mgRef"${MGbusy?' disabled':''}>${MGbusy===id?'Loading…':'Refresh'}</button>${d?`<span class="small muted">Fetched ${esc(ago(d.at))}</span>`:''}</div>
+   ${MGmsg?`<p class="alert bad small">${esc(MGmsg)}</p>`:''}${MGbusy===id?`<p class="small muted" style="margin:10px 0 0">Loading ${esc(id)}: NWS guidance (NBM + GFS MOS) and GFS clouds by altitude. Usually 5–20 seconds.</p>`:''}</div>`;
+  let body='';
+  if(d){const G=mgCols(d,m),vr=d.apt?magVar(d.apt.magdec):null,er=d.err||{},nm=(d.apt&&d.apt.name)||(d.oa&&d.oa.name)||'';
+    const es=d.apt?ends(d.apt):[],dm=v=>v==null?'–':pad3(toMag(v,vr))+(vr==null?'°T':'°'),dm10=v=>{const x=Math.round((((v+(vr||0))%360)+360)%360/10)*10;return pad3(x||360)+(vr==null?'°T':'°')};
+    const notes=[];if(G.src==='MOD')notes.push(`No NWS station guidance (NBM or GFS MOS) for ${esc(id)}, so ceiling, visibility and wind below come from the GFS model alone: a rough estimate. For a better read, open the nearest airport with a weather report.`);
+    else if(m!==MGS.m)notes.push(`${MGS.m==='NBS'?'NBM':'GFS MOS'} has no guidance for ${esc(id)}; showing ${m==='NBS'?'NBM':'GFS MOS'}.`);
+    if(er.om)notes.push('Model clouds/freezing levels unavailable: '+esc(er.om));
+    if(!G.cols.length)body=`<div class="card"><p class="alert bad small" style="margin:0">No forecast columns for ${esc(id)}.${notes.length?' '+notes.join(' '):''} Tap Refresh to try again.</p></div>`;
+    else{const X=mgSvg(G,vr),cols=G.cols,nd=(c,i)=>i&&c.date.getDate()!==cols[i-1].date.getDate()?' class="mgd"':'';
+      const row=(lab,f,cls)=>`<tr${cls?` class="${cls}"`:''}><th scope="row">${lab}</th>${cols.map((c,i)=>{const v=f(c,i);return`<td${nd(c,i)}>${v==null||v===''?'<span class="muted">–</span>':v}</td>`}).join('')}</tr>`;
+      const span=(lab,html,h)=>`<tr class="mgsv"><th scope="row">${lab}</th><td colspan="${cols.length}" style="height:${h}px">${html}</td></tr>`;
+      const fzTxt=c=>{if(!c.fz.ok)return null;const L=c.fz.lv.filter(f=>f<=ALT_TOP),o=[];if(c.fz.sfc)o.push('SFC');for(const f of L)if(o.length<2&&f>G.fieldFt)o.push(mgK(Math.round(f/100)*100));return o.length?o.join('<br>'):'above<br>12.5k'};
+      const xw=c=>{if(!es.length||c.wdir==null||c.wspd==null)return null;if(c.wspd<3)return'<span class="muted">calm</span>';const r=es.map(e=>({e,...windOn(e,c.wdir,c.wspd,c.gst)})).sort((a,b)=>b.head-a.head)[0],x=Math.round(r.cross),xg=Math.round(r.xg);
+        return`<b class="${xg>S.mins.xw?'bad':xg>S.mins.xw*.7?'warn':''}">${x}${c.gst&&xg>x?'<small>/'+xg+'</small>':''}</b><br><small class="muted">${esc(r.e.id)}</small>`};
+      const al=a=>a>G.fieldFt+500?row(`${a/1000}k ft`,c=>{const w=mgWind(c.L,a),t=mgAt(c.L,a,'t');if(!w)return null;return`${dm10(w.d)}<br><b>${Math.round(w.s)}</b> kt<br><small>${t==null?'':Math.round(t)+'°C'}</small>`},'mgal'):'';
+      const pct=(v,col)=>v==null?null:`<div class="mgp"><i style="height:${Math.max(0,Math.min(100,v))}%;background:${col}"></i><b>${Math.round(v)}%</b></div>`;
+      const ty=c=>{const o=[];if(c.snow!=null&&c.snow>=10)o.push(`<span style="color:var(--blue)">Snow ${Math.round(c.snow)}</span>`);if(c.frz!=null&&c.frz>=5)o.push(`<b class="bad">Frz ${Math.round(c.frz)}</b>`);return o.length?o.join('<br>'):null};
+      const tbl=`<table class="mg"><thead><tr><th scope="col"><span class="small muted">local</span></th>${cols.map((c,i)=>`<td${nd(c,i)}><b>${!i||nd(c,i)?esc(fD(c.date).split(',')[0]):'&nbsp;'}</b><br>${mgHr(c.date)}<br><small class="muted">${pad(c.date.getUTCHours())}Z</small></td>`).join('')}</tr></thead><tbody>
+        ${row('Category',c=>c.cat?`<span class="mgcat" style="background:${catCol(c.cat)}">${c.cat}</span>`:null,'mgc')}
+        ${row('Sky',c=>c.sky.code?`${c.sky.code}${c.sky.pct!=null?`<br><small class="muted">${Math.round(c.sky.pct)}%</small>`:''}`:null)}
+        ${row('Ceiling<br><small>ft AGL</small>',c=>c.ceil.none?`<span class="muted">${esc(c.ceil.txt)}</span>`:c.ceil.ft==null?null:`<b style="color:${catCol(cat(c.ceil.ft,null))}">${esc(c.ceil.txt)}</b>`)}
+        ${row('Visibility<br><small>sm</small>',c=>c.vis.mi==null?null:`<b style="color:${catCol(cat(null,c.vis.mi))}">${esc(c.vis.txt)}</b>${c.obv?`<br><small class="muted">${esc(c.obv)}</small>`:''}`)}
+        ${X.svg?span(`<div class="mgax" style="height:${X.h}px"><span>Clouds<br><small>ft MSL</small></span>${X.lab}</div>`,X.svg,X.h):''}
+        ${row('Freezing<br><small>ft MSL</small>',fzTxt)}
+        ${G.src==='NBS'?row('Snow level<br><small>ft MSL</small>',c=>c.slv==null?null:c.slv<=G.fieldFt?'SFC':c.slv>ALT_TOP?'12.5k+':mgK(c.slv)):''}
+        ${G.src!=='MOD'?row('Precip<br><small>6 h chance</small>',c=>pct(c.p06,'color-mix(in srgb,var(--blue) 35%,transparent)'),'mgpr'):''}
+        ${G.src!=='MOD'?row('Snow / frz<br><small>if precip, %</small>',ty):''}
+        ${G.src!=='MOD'?row(`Thunder<br><small>${G.src==='NBS'?'3 h':'6 h'} chance</small>`,c=>c.thu==null?null:c.thu>=10?`<b class="${c.thu>=30?'bad':'warn'}">${Math.round(c.thu)}%</b>`:`<span class="muted">${Math.round(c.thu)}%</span>`):''}
+        ${row('Wind<br><small>surface, mag</small>',c=>c.wspd==null?null:c.wspd<3?`calm${c.gst!=null&&c.gst>=10?`<br><b class="warn">G${Math.round(c.gst)}</b>`:''}`:`${dm(c.wdir)}<br><b>${Math.round(c.wspd)}</b>${c.gst!=null&&c.gst>c.wspd+2?`<b class="warn">G${Math.round(c.gst)}</b>`:''}`)}
+        ${es.length?row('Crosswind<br><small>best rwy, kt</small>',xw):''}
+        ${row('Temp / RH',c=>c.tc==null?null:`<b>${Math.round(c.tc)}°</b><br><small class="muted">${mgRH(c.tc,c.dc)??'–'}%</small>`)}
+        ${span('<div class="mgax" style="height:64px;padding-top:6px">Temp <span style="color:var(--ifr)">●</span><br>Dew <span style="color:var(--vfr)">●</span></div>',mgTempSvg(G),64)}
+        <tr class="mgsep"><th scope="row" colspan="1">Winds aloft</th><td colspan="${cols.length}"><small class="muted">GFS model, magnetic, kt, °C</small></td></tr>
+        ${al(3000)}${al(6000)}${al(9000)}${al(12000)}
+      </tbody></table>`;
+      const runT=G.run?mgDate(G.run):null;
+      body=`<div class="card">${mgSummary(G,id)}<p class="small muted" style="margin:0 0 4px">${esc(nm)}${nm?' · ':''}field ${Math.round(G.fieldFt).toLocaleString()} ft${G.src!=='MOD'?` · ${G.src==='NBS'?'NBM':'GFS MOS'} ${runT?pad(runT.getUTCHours())+'Z '+esc(fD(runT).split(',')[0]):''} run for ${esc(d.sta||id)}`:' · model only'} · scroll sideways for 3 days</p>
+        ${notes.map(n=>`<p class="alert small" style="margin:8px 0">${n}</p>`).join('')}
+        <div class="mgwrap">${tbl}</div>
+        <p class="mglg small"><span><i style="background:var(--mgcl);opacity:.75"></i>model cloud (darker = more)</span><span><i class="mgicek"></i>cloud at 0 to −15 °C: icing possible</span><span><i style="background:var(--blue);height:3px"></i>0 °C freezing level (dashed = second)</span><span><i style="background:var(--vfr);height:4px"></i>NWS ceiling (category color)</span><span>barbs: wind at 3k/6k/9k/12k ft</span></p></div>
+       <div class="card"><h3>About this meteogram</h3><p class="small" style="margin:0">Same idea as WeatherSpork’s MOS meteogram, built from free public data only. <b>NBM</b> (National Blend of Models) is the NWS guidance behind the official forecast and gives ceiling, visibility and gusts as numbers. <b>GFS MOS</b> (MAV) is the older statistical guidance WeatherSpork shows; it gives ceiling and visibility as ranges. Category, sky, ceiling, visibility, precipitation, surface wind and temperature come from the guidance you pick. The cloud picture, freezing levels and winds aloft come from the GFS model by pressure level; model cloud is a percentage at each height, not an exact base.</p>
+        <p class="note">Station guidance: NWS NBM and GFS MOS via the Iowa Environmental Mesonet (Iowa State University). Model: GFS via Open-Meteo.com (CC BY 4.0). Airport and runways: aviationweather.gov. Planning guidance only: brief with the TAF, AIRMETs and an official briefing before you go. Nothing above 12,500 ft is shown.</p></div>`}}
+  else if(!MGbusy&&!MGmsg)body=`<div class="card empty">Tap Refresh to load the meteogram for ${esc(id)}.</div>`;
+  el.innerHTML=head+body;
+  el.querySelectorAll('[data-mgid]').forEach(b=>b.onclick=()=>{const c=b.dataset.mgid;MGS.id=c===HERE()?'':c;saveMGS();MGmsg='';rMeteo()});
+  el.querySelectorAll('[data-mgm]').forEach(b=>b.onclick=()=>{MGS.m=b.dataset.mgm;saveMGS();rMeteo()});
+  $('mgForm').onsubmit=e=>{e.preventDefault();const v=String($('mgIn').value||'').trim().toUpperCase();if(!okId(v)){MGmsg='Enter a 3–4 character airport ID.';rMeteo();return}MGS.id=v===HERE()?'':v;saveMGS();MGmsg='';delete MGtried[v];rMeteo()};
+  $('mgRef').onclick=()=>mgLoad(id,true)}
+
 /* ---------- shell ---------- */
 /* v8.17 (Joe 12-04, "do all ten"): tabs in flight-day order Today, Plan, Fuel, W&B, Checklists, Wind, Approach, Airplane; Routes lives
-   inside Plan now (old #routes links open Plan). Approach opens on the planned destination (a plan computed this session), else the
+   inside Plan now (old #routes links open Plan). v8.39 (Joe 12-08): Meteogram tab right after Today. Approach opens on the planned destination (a plan computed this session), else the
    airport you're at. */
-const R={today:rToday,wind:rWind,appr:rAppr,plan:rPlan,wb:rWB,fuel:rFuel,check:rCheck,plane:rPlane};let tab='today';
+const R={today:rToday,meteo:rMeteo,wind:rWind,appr:rAppr,plan:rPlan,wb:rWB,fuel:rFuel,check:rCheck,plane:rPlane};let tab='today';
 function render(){if(tab!=='appr')apStop();else if((SIM&&SIM.run)||$('v-appr').contains(document.activeElement))return;$('hHome').textContent=S.home;document.querySelector('header.top').hidden=tab!=='today';setTimeout(updHdr,0);for(const b of document.querySelectorAll('#tabs button'))b.setAttribute('aria-selected',b.dataset.t===tab);for(const s of document.querySelectorAll('[data-v]'))s.hidden=s.id!=='v-'+tab;
   if(tab==='plan'&&$('pf')&&document.activeElement&&$('v-plan').contains(document.activeElement))return;try{R[tab]()}catch(e){$('v-'+tab).innerHTML='<p class="alert bad">Display error: '+esc(e.message)+'</p>';console.error(e)}}
 const WXT=['today','wind','plan'];
@@ -2889,12 +3199,12 @@ document.addEventListener('touchstart',()=>{},{passive:true});
    scroll itself (a host that sizes the frame to the content would make every downward swipe look like a pull). */
 (()=>{const el=document.createElement('div');el.id='ptr';document.body.appendChild(el);let y0=null,dy=0;const TH=90;
   const hide=()=>{el.style.height='0';el.textContent=''};
-  addEventListener('touchstart',e=>{y0=null;if(e.touches.length!==1||window.scrollY>0||busy)return;if(e.target&&e.target.closest&&e.target.closest('input[type=range],.fsel,.dip,.wgrab'))return;
+  addEventListener('touchstart',e=>{y0=null;if(e.touches.length!==1||window.scrollY>0||busy)return;if(e.target&&e.target.closest&&e.target.closest('input[type=range],.fsel,.dip,.wgrab,.mgwrap'))return;
     if(document.documentElement.scrollHeight<=innerHeight+20)return;y0=e.touches[0].clientY;dy=0},{passive:true});
   addEventListener('touchmove',e=>{if(y0==null)return;dy=e.touches[0].clientY-y0;if(dy<=0||window.scrollY>0){hide();return}
     el.style.height=Math.min(56,dy*.45)+'px';el.textContent=dy>TH?'↻ Release to refresh':'↓ Pull to refresh'},{passive:true});
   const end=()=>{if(y0==null)return;const go=dy>TH;y0=null;if(!go){hide();return}el.style.height='40px';el.textContent='Refreshing weather…';
-    loadWx(true,true).finally(hide)};
+    (tab==='meteo'?mgLoad(mgId(),true):loadWx(true,true)).finally(hide)};
   addEventListener('touchend',end,{passive:true});addEventListener('touchcancel',()=>{y0=null;hide()},{passive:true})})();
 const tick=()=>{const d=new Date();$('clkL').textContent=fT(d);$('clkZ').textContent=fZ(d);stamp();applyNight()};
 $('nightBtn').onclick=()=>{NIGHT={auto:'on',on:'off',off:'auto'}[NIGHT]||'auto';LS.set('n224-night',NIGHT);applyNight()};tick();setInterval(tick,30000);

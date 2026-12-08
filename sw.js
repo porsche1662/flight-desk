@@ -1,5 +1,5 @@
 // Flight Desk offline cache. Bump VERSION in build_site.py to push an update (a build_data.py rerun also changes DATA).
-const CACHE = 'flight-desk-sw-2026-12-07b-d20261207T1814Z';
+const CACHE = 'flight-desk-sw-2026-12-08a-d20261207T1814Z';
 const CORE = ['./', './manifest.webmanifest', './icon-180.png', './icon-512.png', './checklists.json', './data/meta.json'];
 const clean = async r => r.redirected ? new Response(await r.blob(), {status: r.status, statusText: r.statusText, headers: r.headers}) : r;
 self.addEventListener('install', e => {
