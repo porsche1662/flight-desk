@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-08b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-08c: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -1161,7 +1161,39 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
       const v = L.flatMap(l => KL.map(([, k]) => k + '_' + l + 'hPa')).join(',');
       const u = 'https://api.open-meteo.com/v1/gfs?latitude=' + P.map(q => pyStrF(q[0])).join(',') + '&longitude=' + P.map(q => pyStrF(q[1])).join(',') + '&hourly=' + v
         + '&wind_speed_unit=kn&timezone=GMT&start_hour=' + hk(t0) + '&end_hour=' + hk(t1);
-      const [o, ev] = await Promise.all([g(u, 40), g('https://api.open-meteo.com/v1/elevation?latitude=' + T.map(q => q[0].toFixed(4)).join(',') + '&longitude=' + T.map(q => q[1].toFixed(4)).join(','), 20)]);
+      /* nearest METAR station (4-letter id) within 30 nm of each inner point: AWC stationinfo in a ~30 nm box (through the relay) */
+      const nearSta = async q => {
+        const [la, lo] = q, dlo = 0.5 / Math.max(0.2, Math.cos(rad(la)));
+        const r_ = await g(W + 'stationinfo?bbox=' + (la - 0.5).toFixed(2) + ',' + (lo - dlo).toFixed(2) + ',' + (la + 0.5).toFixed(2) + ',' + (lo + dlo).toFixed(2) + '&format=json');
+        if (!Array.isArray(r_)) return [null, (isDict(r_) ? r_._err : null) || 'bad reply'];
+        let best = null;
+        for (const s_ of r_) {
+          const i = (isDict(s_) && s_.icaoId) || '';
+          if (!/^[A-Z]{4}$/.test(i) || !(Array.isArray(s_.siteType) ? s_.siteType : []).includes('METAR') || [A_, B_, 'K' + A_, 'K' + B_].includes(i) || s_.lat === null || s_.lat === undefined || s_.lon === null || s_.lon === undefined) continue;
+          const d_ = acosNm(la, lo, pyFloat(s_.lat), pyFloat(s_.lon));
+          if (d_ <= 30 && (best === null || d_ < best[0])) best = [d_, i, s_];
+        }
+        return [best ? { id: best[1], name: gt(best[2], 'site'), nm: pyRound(best[0], 1) } : null, null];
+      };
+      const [o, ev, ...ns] = await Promise.all([g(u, 40), g('https://api.open-meteo.com/v1/elevation?latitude=' + T.map(q => q[0].toFixed(4)).join(',') + '&longitude=' + T.map(q => q[1].toFixed(4)).join(','), 20),
+        ...P.slice(1, -1).map(nearSta)]);
+      // along-route NBM (v8.41): one IEM call per 6 stations, newest run per station, rows 3 h before the start to 3 h after the end
+      out.along = [null, ...ns.map(([q_]) => q_), null];
+      const ae = ns.map(([, e_]) => e_).filter(Boolean);
+      if (ae.length) out.err.along = ae[0];
+      const ids = [...new Set(out.along.filter(Boolean).map(q_ => q_.id))].sort(), lo_ = hk(new Date(t0.getTime() - 3 * 3600e3)).slice(0, 13), hi_ = hk(new Date(t1.getTime() + 3 * 3600e3)).slice(0, 13), am = {};
+      for (let j = 0; j < ids.length; j += 6) {
+        const d_ = await g('https://mesonet.agron.iastate.edu/api/1/mos.json?' + ids.slice(j, j + 6).map(i => 'station=' + i).join('&') + '&model=NBS', 30);
+        if (!isDict(d_) || '_err' in d_) { out.err.along_mos = (isDict(d_) ? d_._err : null) || 'bad reply'; continue; }
+        const by = new Map();
+        for (const r_ of Array.isArray(d_.data) ? d_.data : []) if (isDict(r_) && r_.station && r_.runtime_utc && r_.ftime_utc) { if (!by.has(r_.station)) by.set(r_.station, []); by.get(r_.station).push(r_); }
+        for (const [i, rows] of by) {
+          const run = rows.reduce((mx, r_) => (r_.runtime_utc > mx ? r_.runtime_utc : mx), '');
+          const sel = rows.filter(r_ => r_.runtime_utc === run && lo_ <= r_.ftime_utc.slice(0, 13) && r_.ftime_utc.slice(0, 13) <= hi_).sort((x, y) => (x.ftime_utc < y.ftime_utc ? -1 : x.ftime_utc > y.ftime_utc ? 1 : 0));
+          am[i] = { run: run.slice(0, 13), r: sel.map(r_ => { const q = { t: r_.ftime_utc.slice(0, 13) }; for (const k of MOSK.NBS) { const v = gt(r_, k); q[k] = typeof v === 'string' ? v.trim() : v; } return q; }) };
+        }
+      }
+      out.mos.along = am;
       if (Array.isArray(o) && o.length === P.length) {
         const hrs = loc => { const h = (isDict(loc) && loc.hourly) || {}, tm = Array.isArray(h.time) ? h.time : [];
           const col = (k, j) => { const c = Array.isArray(h[k]) ? h[k] : []; return j < c.length ? c[j] : null; };
@@ -1549,10 +1581,43 @@ if len(sys.argv)>4 and sys.argv[1]=='ROUTE':
     L=[1000,975,950,925,900,850,800,750,700,650,600];KL=(('z','geopotential_height'),('tc','temperature'),('cl','cloud_cover'),('ws','wind_speed'),('wd','wind_direction'))
     v=','.join(k+'_%dhPa'%l for l in L for _,k in KL)
     u='https://api.open-meteo.com/v1/gfs?latitude='+','.join(str(q[0]) for q in P)+'&longitude='+','.join(str(q[1]) for q in P)+'&hourly='+v+'&wind_speed_unit=kn&timezone=GMT&start_hour='+t0.strftime('%Y-%m-%dT%H:00')+'&end_hour='+t1.strftime('%Y-%m-%dT%H:00')
-    with cf.ThreadPoolExecutor(2) as x:
+    def nmf(a1,o1,a2,o2):
+      p1,p2,dl=math.radians(a1),math.radians(a2),math.radians(o2-o1)
+      return 3440.065*math.acos(max(-1,min(1,math.sin(p1)*math.sin(p2)+math.cos(p1)*math.cos(p2)*math.cos(dl))))
+    def near_sta(q):
+      # nearest METAR station (4-letter id) within 30 nm of a route point: AWC stationinfo in a box ~30 nm around it (NBM covers METAR sites)
+      la,lo=q;dlo=0.5/max(0.2,math.cos(math.radians(la)))
+      r_=g(W+'stationinfo?bbox=%.2f,%.2f,%.2f,%.2f&format=json'%(la-0.5,lo-dlo,la+0.5,lo+dlo))
+      if not isinstance(r_,list): return None,(r_.get('_err') if isinstance(r_,dict) else None) or 'bad reply'
+      best=None
+      for s_ in r_:
+        i=s_.get('icaoId') or ''
+        if not re.fullmatch(r'[A-Z]{4}',i) or 'METAR' not in (s_.get('siteType') or []) or i in (A_,B_,'K'+A_,'K'+B_) or s_.get('lat') is None or s_.get('lon') is None: continue
+        d_=nmf(la,lo,float(s_['lat']),float(s_['lon']))
+        if d_<=30 and (best is None or d_<best[0]): best=(d_,i,s_)
+      return ({'id':best[1],'name':best[2].get('site'),'nm':round(best[0],1)} if best else None),None
+    with cf.ThreadPoolExecutor(12) as x:
       fo=x.submit(g,u,40)
       fe=x.submit(g,'https://api.open-meteo.com/v1/elevation?latitude='+','.join('%.4f'%q[0] for q in T)+'&longitude='+','.join('%.4f'%q[1] for q in T),20)
-      o,ev=fo.result(),fe.result()
+      fs=[x.submit(near_sta,P[k]) for k in range(1,len(P)-1)]
+      o,ev=fo.result(),fe.result();ns=[f.result() for f in fs]
+    # along-route NBM (v8.41, Joe 12-08 "next"): one IEM call per 6 stations, newest run per station, rows from 3 h before the start to 3 h after the end
+    out['along']=[None]+[q_ for q_,_ in ns]+[None]
+    ae=[e_ for _,e_ in ns if e_]
+    if ae: out['err']['along']=ae[0]
+    ids=sorted({q_['id'] for q_ in out['along'] if q_});lo_,hi_=(t0-dt.timedelta(hours=3)).strftime('%Y-%m-%dT%H'),(t1+dt.timedelta(hours=3)).strftime('%Y-%m-%dT%H');am={}
+    for j in range(0,len(ids),6):
+      d_=g('https://mesonet.agron.iastate.edu/api/1/mos.json?'+'&'.join('station='+i for i in ids[j:j+6])+'&model=NBS',30)
+      if not isinstance(d_,dict) or '_err' in d_:
+        out['err']['along_mos']=(d_.get('_err') if isinstance(d_,dict) else None) or 'bad reply';continue
+      by={}
+      for r_ in (d_.get('data') or []):
+        if isinstance(r_,dict) and r_.get('station') and r_.get('runtime_utc') and r_.get('ftime_utc'): by.setdefault(r_['station'],[]).append(r_)
+      for i,rows in by.items():
+        run=max(r_['runtime_utc'] for r_ in rows)
+        sel=sorted([r_ for r_ in rows if r_['runtime_utc']==run and lo_<=r_['ftime_utc'][:13]<=hi_],key=lambda r_:r_['ftime_utc'])
+        am[i]={'run':run[:13],'r':[dict([('t',r_['ftime_utc'][:13])]+[(k,r_.get(k).strip() if isinstance(r_.get(k),str) else r_.get(k)) for k in MOSK['NBS']]) for r_ in sel]}
+    out['mos']['along']=am
     if isinstance(o,list) and len(o)==len(P):
       def hrs(loc):
         h=loc.get('hourly') or {};tm=h.get('time') or [];col=lambda k,j:(h.get(k) or [])[j] if j<len(h.get(k) or []) else None
@@ -3332,7 +3397,7 @@ function rtModel(d,altFt,offH){const om=d.om||{},pts=d.pts||[],n=pts.length;if(!
   return{P2,tas,A,dep,eta:new Date(t),altSet:altFt>0}}
 function rtTop(L,gnd){let top=null;for(const p of L)if(!p.sfc&&p.cl!=null&&p.cl>=50&&p.ft>(gnd||0))top=p.ft;if(top==null)return null;
   const hi=L.find(p=>p.ft>top);return{ft:top,above:!hi||top>=ALT_TOP-300}}
-function rtSvg(R,d,W2,vr){const H2=300,x0=40,x1=W2-10,y0=28,y1=H2-30,pw=x1-x0,ph=y1-y0,n=R.P2.length,TOPF=12500;
+function rtSvg(R,d,W2,vr,NB){const H2=304,x0=40,x1=W2-10,y0=32,y1=H2-30,pw=x1-x0,ph=y1-y0,n=R.P2.length,TOPF=12500;
   const X=k=>x0+(n>1?k/(n-1):0)*pw,Y=ft=>y1-Math.max(0,Math.min(TOPF,ft))/TOPF*ph,col=pw/Math.max(1,n-1);
   let cells='',ice='',fz1=[],fz2=[],barbs='';
   R.P2.forEach((p,k)=>{const xa=k?X(k)-col/2:x0,xb=k<n-1?X(k)+col/2:x1;
@@ -3341,6 +3406,8 @@ function rtSvg(R,d,W2,vr){const H2=300,x0=40,x1=W2-10,y0=28,y1=H2-30,pw=x1-x0,ph
       if(cl!=null&&cl>=50&&t!=null&&t<=0&&t>=-15)ice+=`<rect x="${xa.toFixed(1)}" y="${Y(a+500).toFixed(1)}" width="${(xb-xa).toFixed(1)}" height="${(Y(a)-Y(a+500)).toFixed(1)}" fill="url(#rtIce)"/>`}
     const lv=p.fz.lv.filter(f=>f>(p.gnd||0)&&f<=TOPF);fz1.push(lv[0]!=null?[X(k),Y(lv[0])]:null);fz2.push(lv[1]!=null?[X(k),Y(lv[1])]:null);
     if(col>=34||k%2===0||k===n-1)for(const a of [3000,6000,9000,12000]){if(p.gnd!=null&&a<p.gnd+500)continue;const w=mgWind(p.L,a);if(w)barbs+=mgBarb(X(k),Y(a),vr==null?w.d:(w.d+vr+360)%360,w.s,'var(--ink)')}});
+  let strip='';R.P2.forEach((p,k)=>{const xa=k?X(k)-col/2:x0,xb=k<n-1?X(k)+col/2:x1,b=NB&&NB[k];
+    strip+=`<rect x="${xa.toFixed(1)}" y="19" width="${Math.max(1,xb-xa-1).toFixed(1)}" height="9" rx="2" fill="${b&&b.c?catCol(b.c):'var(--sunk)'}"><title>${esc(b?b.id+(b.c?' '+b.c:' no NBM'):'no NBM station within 30 nm')}</title></rect>`});
   const ter=d.terrain||[],tn=ter.length,tp=ter.map((e,i)=>`${(x0+(tn>1?i/(tn-1):0)*pw).toFixed(1)},${Y(e==null?0:e).toFixed(1)}`).join(' ');
   const terr=tn?`<polygon points="${x0},${y1} ${tp} ${x1},${y1}" fill="var(--rtgnd)" stroke="var(--rtgndl)" stroke-width="1"/>`:'';
   const line=(Pp,dash)=>{let o='',seg=[];const fl=()=>{if(seg.length>1)o+=`<polyline points="${seg.map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ')}" fill="none" stroke="var(--blue)" stroke-width="2.5"${dash?' stroke-dasharray="6 4"':''}/>`;else if(seg.length===1)o+=`<circle cx="${seg[0][0].toFixed(1)}" cy="${seg[0][1].toFixed(1)}" r="3" fill="var(--blue)"/>`;seg=[]};for(const p of Pp){if(p)seg.push(p);else fl()}fl();return o};
@@ -3350,7 +3417,16 @@ function rtSvg(R,d,W2,vr){const H2=300,x0=40,x1=W2-10,y0=28,y1=H2-30,pw=x1-x0,ph
   const top=lab.map(p=>`<text x="${X(p.k)}" y="14" text-anchor="${p.k===0?'start':p.k===n-1?'end':'middle'}" font-size="11.5" font-weight="700" fill="${p.late?'var(--warn)':'var(--ink)'}">${rtHM(p.t)}</text>`).join('');
   const bot=lab.map(p=>`<text x="${X(p.k)}" y="${H2-12}" text-anchor="${p.k===0?'start':p.k===n-1?'end':'middle'}" font-size="11" fill="var(--muted)">${p.k===0?esc(d.from):p.k===n-1?esc(d.to):Math.round(p.nm)+' nm'}</text>`).join('');
   return`<svg width="${W2}" height="${H2}" viewBox="0 0 ${W2} ${H2}" role="img" aria-label="Route profile ${esc(d.from)} to ${esc(d.to)}: clouds, freezing level, terrain and winds up to 12,500 ft" font-family="Inter,system-ui,sans-serif"><defs><pattern id="rtIce" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="var(--warn)" stroke-width="2"/></pattern></defs>
-    <rect x="${x0}" y="${y0}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>${grid}${cells}${ice}${terr}${line(fz2,1)}${line(fz1,0)}${cr}${barbs}${top}${bot}</svg>`}
+    <rect x="${x0}" y="${y0}" width="${pw}" height="${ph}" fill="none" stroke="var(--line)"/>${grid}${cells}${ice}${terr}${line(fz2,1)}${line(fz1,0)}${cr}${barbs}${strip}${top}${bot}</svg>`}
+/* v8.41 (Joe 12-08 "next"): NBM at the METAR station nearest each route point (ROUTE 'along': within 30 nm; the ends use the airports
+   themselves), the guidance row nearest the time you pass (within 2.5 h) */
+const rtVis=vs=>vs==null?'–':vs>=100?'10+':vs<30?(vs/10).toFixed(1).replace(/\.0$/,''):String(Math.round(vs/10));
+const rtClg=ce=>ce==null?'none':ce>ALT_TOP?'12.5k+':mgK(ce);
+function rtNbm(d,k,n,t){const M=d.mos||{};let id=null,nm=null,m=null;
+  if(k===0){id=d.from;m=M.from}else if(k===n-1){id=d.to;m=M.to}else{const s=(d.along||[])[k];if(s){id=s.id;nm=s.nm;m=(M.along||{})[s.id]}}
+  if(!id)return null;if(!m||!Array.isArray(m.r)||!m.r.length)return{id,nm,none:1};
+  const r=m.r.reduce((a,b)=>Math.abs(mgDate(b.t)-t)<Math.abs(mgDate(a.t)-t)?b:a);if(Math.abs(mgDate(r.t)-t)>2.5*3600e3)return{id,nm,none:1};
+  const cg=num(r.cig),vs=num(r.vis),ce=cg==null||cg<0?null:cg*100,vm=vs==null?null:vs/10;return{id,nm,r,ce,vm,vs,c:cat(ce,vm)}}
 /* NBM at an end airport, the guidance row nearest the time */
 function rtEnd(d,which,id,t){const m=(d.mos||{})[which];if(!m||!Array.isArray(m.r)||!m.r.length)return`<span class="rtend"><b>${esc(id)}</b> <span class="muted">no NBM guidance</span></span>`;
   const r=m.r.reduce((a,b)=>Math.abs(mgDate(b.t)-t)<Math.abs(mgDate(a.t)-t)?b:a);if(Math.abs(mgDate(r.t)-t)>4*3600e3)return`<span class="rtend"><b>${esc(id)}</b> <span class="muted">past the NBM range</span></span>`;
@@ -3375,11 +3451,16 @@ function rtView(el,head){const okR=okId(P.from)&&okId(P.to)&&P.from!==P.to;
   const inCl=atA.filter(x=>x.cl!=null&&x.cl>=50).length,iceN=atA.filter(x=>x.cl!=null&&x.cl>=50&&x.t!=null&&x.t<=0&&x.t>=-15).length;
   const avgC=P2.reduce((s,p)=>s+p.comp,0)/P2.length,fzMin=P2.map(p=>p.fz.sfc?0:p.fz.lv.find(f=>f>(p.gnd||0))).filter(v=>v!=null),terMax=(d.terrain||[]).filter(v=>v!=null);
   const late=P2.some(p=>p.late),em=Math.round((R.eta-R.dep)/60e3);
-  const sum=`<div class="rtsum"><div><b>${inCl?`In cloud at ${A.toLocaleString()} ft for about ${Math.round(inCl/P2.length*100)}% of the route`:`Clear of cloud at ${A.toLocaleString()} ft`}</b>${iceN?` · <b class="warn">icing possible at ${iceN} of ${P2.length} points</b>`:''}</div>
+  const NB=P2.map((p,k)=>rtNbm(d,k,P2.length,p.t.getTime())),NBok=NB.map((b,k)=>b&&b.c?{...b,k}:null).filter(Boolean);
+  const NBw=NBok.length?NBok.reduce((w,b)=>CAT_ORDER[b.c]>CAT_ORDER[w.c]?b:w,NBok[0]):null;
+  const nbLine=NBw?`<div style="color:${catCol(NBw.c)}"><b>${NBw.c==='VFR'?`VFR at every NWS station along the route (${NBok.length} of ${P2.length} points)`:`Worst along the route: ${NBw.c} at ${esc(NBw.id)} around ${rtHM(P2[NBw.k].t)}`}</b>${NBw.c!=='VFR'?`<span class="small muted"> · ceiling ${rtClg(NBw.ce)}, vis ${rtVis(NBw.vs)} sm · NBM at ${NBok.length} of ${P2.length} points</span>`:''}</div>`:'<div class="small muted">No NBM station guidance along this route.</div>';
+  const sum=`<div class="rtsum" style="border-left-color:${NBw?catCol(NBw.c):'var(--blue)'}">${nbLine}<div><b>${inCl?`In cloud at ${A.toLocaleString()} ft for about ${Math.round(inCl/P2.length*100)}% of the route`:`Clear of cloud at ${A.toLocaleString()} ft`}</b>${iceN?` · <b class="warn">icing possible at ${iceN} of ${P2.length} points</b>`:''}</div>
     <div class="small">${Math.round(avgC)===0?'No net head or tailwind':(avgC>0?'Tailwind ':'Headwind ')+Math.abs(Math.round(avgC))+' kt average'} at ${A.toLocaleString()} ft · about ${em>=60?Math.floor(em/60)+' h '+pad(em%60)+' min':em+' min'}, ${Math.round(d.nm)} nm${fzMin.length?` · lowest freezing level ${Math.min(...fzMin)<=0?'at the surface':mgK(Math.round(Math.min(...fzMin)/100)*100)+' ft'}`:''}${terMax.length?` · highest terrain ${Math.max(...terMax).toLocaleString()} ft`:''}</div></div>`;
   const ends=`<div class="mgbar" style="margin:10px 0 0">${rtEnd(d,'from',d.from,R.dep.getTime())}${rtEnd(d,'to',d.to,R.eta.getTime())}</div>`;
   const cols=P2,row=(lab,f)=>`<tr><th scope="row">${lab}</th>${cols.map(c=>{const v=f(c);return`<td>${v==null||v===''?'<span class="muted">–</span>':v}</td>`}).join('')}</tr>`;
   const tbl=`<div class="mgwrap"><table class="mg"><thead><tr><th scope="col"><span class="small muted">point</span></th>${cols.map((c,k)=>`<td><b>${k===0?esc(d.from):k===cols.length-1?esc(d.to):Math.round(c.nm)+' nm'}</b><br><span class="${c.late?'warn':''}">${rtHM(c.t)}</span></td>`).join('')}</tr></thead><tbody>
+    ${row('NBM<br><small>nearest station, ceiling, vis</small>',c=>{const b=NB[c.k];if(!b)return'<span class="muted small">none<br>within<br>30 nm</span>';if(b.none)return`<small><b>${esc(b.id)}</b>${b.nm!=null?'<br>'+Math.round(b.nm)+' nm':''}</small><br><span class="muted small">no NBM</span>`;
+      return`<span class="mgcat" style="background:${catCol(b.c)}">${b.c}</span><small><b>${esc(b.id)}</b>${b.nm!=null?'<br>'+Math.round(b.nm)+' nm':''}<br>clg ${rtClg(b.ce)}<br>${rtVis(b.vs)} sm</small>`})}
     ${row(`Wind<br><small>${A.toLocaleString()} ft, mag</small>`,c=>c.w?`${dm(c.w.d)}<br><b>${Math.round(c.w.s)}</b> kt`:null)}
     ${row('Head / tail<br><small>kt</small>',c=>{if(!c.w)return null;const v=Math.round(c.comp);return`<b class="${v<-15?'bad':v<0?'warn':'ok'}">${v>0?'+':v<0?'−':''}${Math.abs(v)}</b>`})}
     ${row(`Temp<br><small>${A.toLocaleString()} ft</small>`,c=>{const t=mgAt(c.L,A,'t');return t==null?null:Math.round(t)+'°C'})}
@@ -3389,9 +3470,9 @@ function rtView(el,head){const okR=okId(P.from)&&okId(P.to)&&P.from!==P.to;
     ${row('Terrain<br><small>ft, model</small>',c=>c.gnd==null?null:mgK(Math.round(c.gnd/100)*100))}
   </tbody></table></div>`;
   el.innerHTML=head+bar+`<div class="card">${sum}${ends}${late?'<p class="alert small" style="margin:8px 0">Some points fall outside the fetched hours (amber times): the nearest hour is used. Tap Refresh after changing the departure on the Plan tab.</p>':''}
-    <div class="rtfig" style="margin-top:10px">${rtSvg(R,d,wrapW,vr)}</div>
-    <p class="mglg small"><span><i style="background:var(--mgcl);opacity:.75"></i>model cloud</span><span><i class="mgicek"></i>cloud at 0 to −15 °C: icing possible</span><span><i style="background:var(--blue);height:3px"></i>0 °C freezing level (dashed = second)</span><span><i style="background:var(--rtgnd)"></i>terrain</span><span><i style="background:var(--mag);height:3px"></i>planned altitude</span><span>times = when you pass each point (TAS + model wind)</span></p>
-    ${tbl}<p class="note">GFS model by pressure level via Open-Meteo.com (CC BY 4.0), terrain via Open-Meteo elevation (90 m DEM, centreline, no obstacles), end-airport guidance NWS NBM via the Iowa Environmental Mesonet. Each point is read at the hour you reach it. Planning guidance only: brief with AIRMETs, PIREPs and an official briefing. Nothing above 12,500 ft is shown.</p></div>`;
+    <div class="rtfig" style="margin-top:10px">${rtSvg(R,d,wrapW,vr,NB)}</div>
+    <p class="mglg small"><span><i style="background:var(--mgcl);opacity:.75"></i>model cloud</span><span><i class="mgicek"></i>cloud at 0 to −15 °C: icing possible</span><span><i style="background:var(--blue);height:3px"></i>0 °C freezing level (dashed = second)</span><span><i style="background:var(--rtgnd)"></i>terrain</span><span><i style="background:var(--mag);height:3px"></i>planned altitude</span><span><i style="background:var(--vfr)"></i>top strip: NBM category at the nearest station as you pass</span><span>times = when you pass each point (TAS + model wind)</span></p>
+    ${tbl}<p class="note">GFS model by pressure level via Open-Meteo.com (CC BY 4.0), terrain via Open-Meteo elevation (90 m DEM, centreline, no obstacles), station guidance NWS NBM via the Iowa Environmental Mesonet (the airports at each end, and the nearest METAR station within 30 nm of each point, found with aviationweather.gov). Each point is read at the hour you reach it. Planning guidance only: brief with AIRMETs, PIREPs and an official briefing. Nothing above 12,500 ft is shown.</p></div>`;
   bindRt(el)}
 function bindRt(el){el.querySelectorAll('[data-rtoff]').forEach(b=>b.onclick=()=>{MGS.off=+b.dataset.rtoff;saveMGS();rMeteo()});
   const rp=$('rtPlan');if(rp)rp.onclick=()=>go('plan');const rr=$('rtRef');if(rr)rr.onclick=()=>rtLoad(true);bindMgView(el)}
