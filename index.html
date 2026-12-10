@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-10a: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-10b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -2768,7 +2768,7 @@ function rd(){const v=id=>$(id).value;P.alt=Math.min(12500,Math.max(0,+v('pAlt')
 async function planWx(){if(!okId(P.from)||!okId(P.to))return;$('pOut').innerHTML='<div class="card empty">Fetching weather and winds aloft for '+esc(P.from)+' → '+esc(P.to)+'…</div>';
   const ids=[P.from,P.to,proxyOf(P.from),proxyOf(P.to)].filter(Boolean);let hz='';try{hz=new Date(P.dep).toISOString().slice(0,13)}catch(e){}
   const key=P.from+'>'+P.to;
-  try{PW=await fetchWx(ids,ids,[],false,hz?`${P.from},${P.to},${hz}`:'');try{LS.set('n224-pw',{...PW,M:undefined,T:undefined,A:undefined,key})}catch(e){}}
+  try{PW=await fetchWx(ids,ids,[P.to],false,hz?`${P.from},${P.to},${hz}`:'');try{LS.set('n224-pw',{...PW,M:undefined,T:undefined,A:undefined,key})}catch(e){}}
   catch(e){const o=LS.get('n224-pw',null);if(o&&o.key===key){PW=index(o);PW.err2=e}else PW={err2:e,M:{},T:{},A:{}}}
   for(const id of[P.from,P.to]){const a=PW.A[id],m=(PW.M[id]||[])[0];if((a&&a.lat!=null)||(m&&m.lat!=null)||where(id))continue;
     try{const f=await findApt(id);const hit=(f.find||[]).find(x=>x.id===id);if(hit)PW.A[id]={icaoId:id,name:hit.name,lat:+hit.lat,lon:+hit.lon,elev:hit.elev!=null&&hit.elev!==''?+hit.elev/3.28084:null,runways:[],oa:true}}catch(e){}}}
@@ -2887,7 +2887,12 @@ const endur=Math.max(0,P.fob-TKOFF)/gph,rng=Math.max(0,(P.fob-TKOFF-resG)/gph*ta
     <p class="small" style="margin:6px 0 0">${better?`<b class="ok">Better: leave at ${esc(tT(new Date(better.ms),tzA))}</b> (${['green','yellow'][better.l]} on ceilings, visibility and daylight).`:cur&&cur.l===0?'Your departure time is already green on ceilings, visibility and daylight.':'No better hour inside the TAFs.'} Tap an hour to use it; winds aloft stay from the hour you computed.</p>`:'';
   const city=id=>{const n=String((W.A[id]||{}).name||id).split('/')[0].toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());return n||id};
   const dTxt=(()=>{const t0=new Date();t0.setHours(0,0,0,0);const dd=Math.round((new Date(dep).setHours(0,0,0,0)-t0)/864e5);return dd===0?'today':dd===1?'tomorrow':dep.toLocaleDateString([],{weekday:'long'})})();
-  const CREW=[`Our flight to ${city(P.to)} ${dTxt} looks good. Planning to leave around ${fT(dep)}.`,`The weather is changing for ${dTxt==='today'||dTxt==='tomorrow'?dTxt+'’s':dTxt+'’s'} flight to ${city(P.to)}. I’m watching it and will confirm before we leave.`,`Conditions have gotten worse for ${dTxt==='today'||dTxt==='tomorrow'?dTxt+'’s':dTxt+'’s'} flight to ${city(P.to)}. We’ll likely delay or change plans; I’ll keep you posted.`][GL];
+  /* v8.42 (12-08): the Dimitra text adds the NWS forecast at the destination: the period you land in and the two after it (the next day + night) */
+  const fcB=(()=>{const f=PW&&PW.fc&&PW.fc[P.to];const ps=(f&&f.p||[]).filter(q=>q&&q.s&&!isNaN(Date.parse(q.s)));if(!ps.length)return'';
+    let k=ps.findIndex((q,i)=>Date.parse(q.s)<=eta.getTime()&&(i===ps.length-1||eta.getTime()<Date.parse(ps[i+1].s)));if(k<0)k=Date.parse(ps[0].s)>eta.getTime()?0:-1;if(k<0)return'';
+    const L=ps.slice(k,k+3).map(q=>{const bits=[q.f||''];if(q.t!=null)bits.push((q.d?'high ':'low ')+q.t+'°');if(q.w)bits.push('wind '+(q.wd?q.wd+' ':'')+q.w);if(q.pop!=null&&q.pop>=20)bits.push(q.pop+'% chance of precipitation');return`${q.n}: ${bits.filter(Boolean).join(', ')}.`});
+    return L.length?`\n\n${city(P.to)} forecast (National Weather Service):\n`+L.join('\n'):''})();
+  const CREW=[`Our flight to ${city(P.to)} ${dTxt} looks good. Planning to leave around ${fT(dep)}.`,`The weather is changing for ${dTxt==='today'||dTxt==='tomorrow'?dTxt+'’s':dTxt+'’s'} flight to ${city(P.to)}. I’m watching it and will confirm before we leave.`,`Conditions have gotten worse for ${dTxt==='today'||dTxt==='tomorrow'?dTxt+'’s':dTxt+'’s'} flight to ${city(P.to)}. We’ll likely delay or change plans; I’ll keep you posted.`][GL]+fcB;
   /* v8.36 item 6: departure category (METAR if leaving within 2 h, else TAF) -> en route (IFR when an IFR / mountain-obscuration AIRMET
      below 12,500 crosses the route; there are no en-route METARs, so otherwise grey "no IFR AIRMET") -> destination TAF at your ETA */
   const C6={VFR:0,MVFR:1,IFR:2,LIFR:3},ifrR=((PW&&PW.wa&&PW.wa.hz)||[]).some(h=>/IFR|MT_OBSC/.test(h.hazard||'')),eC=ifrR?'IFR':null;
@@ -2923,8 +2928,8 @@ const endur=Math.max(0,P.fob-TKOFF)/gph,rng=Math.max(0,(P.fob-TKOFF-resG)/gph*ta
     <tr><td><b>Total burn</b></td><td class="n"><b>${burn.toFixed(1)} gal</b></td></tr><tr><td>Endurance on ${P.fob} gal (after takeoff)</td><td class="n">${hm(endur)}</td></tr><tr><td>No-wind range keeping the ${P.res}-min reserve</td><td class="n">${Math.round(rng)} nm</td></tr></tbody></table></div>
     <p class="note">Planning numbers only. Use a row in Winds aloft to set the wind, or type your own component.</p></div>`;
   o.querySelectorAll('[data-stop]').forEach(b=>b.onclick=async()=>{P.to=b.dataset.stop;LS.set('n224-plan',P);rPlan();await planWx();outPlan()});
-  {const cb=$('crewCopy');if(cb)cb.onclick=()=>{const t=CREW;const show=()=>{$('crewOut').innerHTML=`<textarea readonly rows="3" style="width:100%;margin-top:8px;font:15px var(--fb)">${esc(t)}</textarea>`;const ta=$('crewOut').querySelector('textarea');ta.focus();ta.select();$('crewMsg').textContent='Select and copy the text.'};
-    try{navigator.clipboard.writeText(t).then(()=>{$('crewMsg').textContent='Copied: '+t},show)}catch(e){show()}};
+  {const cb=$('crewCopy');if(cb)cb.onclick=()=>{const t=CREW;const show=()=>{$('crewOut').innerHTML=`<textarea readonly rows="8" style="width:100%;margin-top:8px;font:15px var(--fb)">${esc(t)}</textarea>`;const ta=$('crewOut').querySelector('textarea');ta.focus();ta.select();$('crewMsg').textContent='Select and copy the text.'};
+    try{navigator.clipboard.writeText(t).then(()=>{{$('crewMsg').textContent='Copied: '+t;$('crewMsg').style.whiteSpace='pre-line'}},show)}catch(e){show()}};
   o.querySelectorAll('[data-dep]').forEach(bt=>bt.onclick=()=>{P.dep=bt.dataset.dep;LS.set('n224-plan',P);rPlan()})}
   $('toWb').onclick=()=>{WB.fuel=Math.min(AC.fuelMax,P.fob);WB.burn=+(burn-P.taxi).toFixed(1);WB.linked=true;LS.set('n224-wb',WB);go('wb')};
   o.querySelectorAll('[data-alt]').forEach(b=>b.onclick=()=>{P.alt=+b.dataset.alt;LS.set('n224-plan',P);rPlan()});
