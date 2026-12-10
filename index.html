@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-10b: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-10c: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -2470,6 +2470,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('#wsw [data-ws]')
 {let x0=null;document.addEventListener('touchstart',e=>{x0=e.target.closest('#wsw')?e.touches[0].clientX:null},{passive:true});
  document.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>25)wSet(dx>0?'dst':'dep')},{passive:true})}
 function rWind(){const el=$('v-wind'),id=windId();
+  /* the Airport tab takes the colour of the airport it shows (Cam 12-10: KOSU IFR showed green from KPCW) */
+  {const cc=catCol(catInfo(id).c);el.style.setProperty('--cat',cc);const tb=document.querySelector('#tabs [data-t="wind"]');if(tb)tb.style.setProperty('--cat',cc)}
   if(!W||(busy&&!W.A[id]&&!(W.M[id]||[]).length&&!(W.here&&W.here.id===id))){el.innerHTML=wSwitch()+wxProblem()+(busy||!WERR?'<p class="empty">Loading live weather for '+esc(id)+'…</p>':'');return}
   const a=W.A[id]||{},m=(W.M[id]||[])[0];const vv=varOf(id);const hn=W.here&&W.here.id===id?W.here.name:'';
   el.innerHTML=wSwitch()+wxProblem()+`<div style="max-width:680px"><div class="card"><h2>${esc(id)} <span class="muted" style="font:500 16px var(--fb)">${esc(a.name||(m&&m.name)||hn||'')}</span></h2>${aptInfo(id)}<div id="trfTop" class="row" style="margin:0 0 6px;gap:8px"></div>${fieldSvg(id,metFor(id),null,'t',vv||0,true)}<div id="wBest">${bestTxt(id)}</div><div id="trfInfo" class="lwi small" style="margin-top:10px"></div><p class="note">Turned so the best runway points straight up, as you see it lined up. N is ${vv==null?'true north (variation unknown)':'magnetic north (variation '+esc(varTxt(vv))+')'}; drawn through one center point, not to the airport layout. Drag the blue arrow to set the wind direction (1° steps); amber = set by hand, cleared by a newer METAR or a Refresh. Shaded arc = variable range.</p>${metarTable(id)}</div>
