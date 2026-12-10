@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-10c: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-10d: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -24,7 +24,7 @@
    COLOUR white chart paper / night navy, navy ink, magenta lead, sectional blue support, VFR green MVFR blue IFR red LIFR magenta
    TYPE Barlow Condensed display + Barlow text, IBM Plex Mono for reports and numbers
    LAYOUT laptop: field picture + limits left, conditions/TAF/discussion right; phone: title, picture, conditions, TAF */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1622);--panel:light-dark(#f4f7fa,#102135);--sunk:light-dark(#e9eff5,#0d1b2b);--ink:light-dark(#13263a,#e2ebf3);--muted:light-dark(#566879,#93a7bb);--line:light-dark(#d3dde7,#243a52);--mag:light-dark(#a3166f,#ee72c0);--blue:light-dark(#1f5fa8,#74b0f2);--vfr:light-dark(#17803f,#4fcf86);--mvfr:light-dark(#1f5fa8,#6fa8ff);--ifr:light-dark(#c8102e,#ff6b6b);--lifr:light-dark(#a3166f,#ee72c0);--warn:light-dark(#8f5500,#f2ad4e);--warnbg:light-dark(#fdf1dc,#3a2a10);--badbg:light-dark(#fbe6e4,#3d1717);--okbg:light-dark(#e3f3ea,#12372a);--asph:light-dark(#3c4650,#b9c5d1);--fd:"Inter Tight","Inter",system-ui,-apple-system,sans-serif;--fb:"Inter",system-ui,-apple-system,sans-serif;--fm:"Inter",system-ui,-apple-system,sans-serif}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1622);--panel:light-dark(#f4f7fa,#102135);--sunk:light-dark(#e9eff5,#0d1b2b);--ink:light-dark(#13263a,#e2ebf3);--muted:light-dark(#566879,#93a7bb);--line:light-dark(#d3dde7,#243a52);--mag:light-dark(#a3166f,#ee72c0);--blue:light-dark(#1f5fa8,#74b0f2);--vfr:light-dark(#17803f,#4fcf86);--mvfr:light-dark(#1f5fa8,#6fa8ff);--ifr:light-dark(#c8102e,#ff6b6b);--lifr:light-dark(#6a2bb5,#b48cf2);--warn:light-dark(#8f5500,#f2ad4e);--warnbg:light-dark(#fdf1dc,#3a2a10);--badbg:light-dark(#fbe6e4,#3d1717);--okbg:light-dark(#e3f3ea,#12372a);--asph:light-dark(#3c4650,#b9c5d1);--fd:"Inter Tight","Inter",system-ui,-apple-system,sans-serif;--fb:"Inter",system-ui,-apple-system,sans-serif;--fm:"Inter",system-ui,-apple-system,sans-serif}
 /* 12-07 font D (Joe): Inter Tight headings, Inter everywhere else, no monospace; tabular digits keep numbers lined up */
 body,input,select,textarea,button{font-variant-numeric:tabular-nums}
 :root[data-theme=light]{color-scheme:light}
@@ -70,7 +70,7 @@ svg text{paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin
 .chk{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .chk li{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:8px;align-items:baseline;padding:7px 10px;border-radius:7px;background:var(--bg);border:1px solid var(--line)}
 .chk li .v{font:600 14px var(--fm);white-space:nowrap}
-.ok{color:var(--vfr)}.bad{color:var(--ifr)}.warn{color:var(--warn)}
+.ok{color:var(--vfr)}.okw{color:var(--ink)}.bad{color:var(--ifr)}.warn{color:var(--warn)}
 .li-bad{background:var(--badbg)!important}.li-warn{background:var(--warnbg)!important}
 .taf{display:flex;height:44px;border-radius:6px;overflow:hidden;margin:8px 0 2px}
 .taf div{display:flex;align-items:center;justify-content:center;color:#fff;font:700 15px var(--fd);border-right:1px solid var(--panel);overflow:hidden;white-space:nowrap}
@@ -103,7 +103,7 @@ input[type=datetime-local]{-webkit-appearance:none;appearance:none;min-height:42
 .days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:10px}
 .days button{border:0;border-radius:6px;padding:7px 0 6px;color:#fff;font:700 14px/1.1 var(--fd);cursor:pointer}
 .days button small{display:block;font:500 11px var(--fm);opacity:.9}
-.d0{background:var(--vfr)}.d1{background:light-dark(#b86e00,#c98a1c)}.d2{background:var(--ifr)}.dn{background:var(--muted)}
+.d0{background:light-dark(#3d4f63,#cfd9e3);color:light-dark(#fff,#0b1622)!important}.d1{background:light-dark(#b86e00,#c98a1c)}.d2{background:var(--ifr)}.dn{background:var(--muted)}
 .days button[aria-pressed=true]{outline:3px solid var(--ink);outline-offset:1px}
 .route-h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;align-items:baseline}
 .route-h b{font:700 24px/1 var(--fd)}
@@ -176,7 +176,7 @@ nav#tabs button{border-radius:16px}nav#tabs button[aria-selected=true]{color:var
 .tnext{font:700 18px var(--fb);margin:6px 0 2px}
 .rbar{display:flex;border-radius:8px;overflow:hidden;margin:10px 0 4px}.rbar div{padding:8px;color:var(--oncat);font:700 15px/1.2 var(--fd);min-width:0}
 .aphdr{border-radius:10px;padding:10px 14px;margin:0 0 12px;color:var(--oncat);font:800 24px/1.1 var(--fd)}.g2.apvis>.stack:last-child{order:-1}
-:root.night{color-scheme:dark;--vfr:#38a466;--mvfr:#5a8ad0;--ifr:#cf5350;--lifr:#b9579a;--catg:#6c7d8f;--ink:#b4c2cf;--muted:#7b8fa3;--oncat:#0b1622}
+:root.night{color-scheme:dark;--vfr:#38a466;--mvfr:#5a8ad0;--ifr:#cf5350;--lifr:#9a72d8;--catg:#6c7d8f;--ink:#b4c2cf;--muted:#7b8fa3;--oncat:#0b1622}
 .tag{font:600 12px var(--fm);border-radius:4px;padding:2px 6px;background:var(--sunk);color:var(--muted);white-space:nowrap}
 /* v8.32 oil log table (Joe 12-07: "make the oil log table easier to read") */
 .olsum{margin:0 0 8px;font:500 16px var(--fb);color:var(--ink)}.olsum b{font:700 18px var(--fd)}
@@ -2253,10 +2253,10 @@ function bindWind(){const sv=$('fld-t'),arr=$('wArr-t');if(!sv||!arr)return;cons
   arr.onkeydown=e=>{const k={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1}[e.key];if(!k)return;e.preventDefault();show(norm(magNow()+k-rot));commit(true)}}
 function bestTxt(id){const apt=W&&W.A[id],m=metFor(id);const b=bestEnd(apt,m);if(!b)return'';
   if(b.calm)return`<div class="best"><b>Calm / variable</b><span class="muted">Any runway; longest is ${esc(b.e.pair)} (${esc((b.e.len||0).toLocaleString())} ft).</span></div>`;
-  const xw=S.mins.xw,tw=S.mins.tw;const xcls=b.xg>xw?'bad':b.xg>xw*.75?'warn':'ok';
+  const xw=S.mins.xw,tw=S.mins.tw;const xcls=b.xg>xw?'bad':b.xg>xw*.75?'warn':'okw';
   return`<div class="best"><b>Rwy ${esc(b.e.id)}</b><span>${b.head>=0?Math.round(b.head)+' kt headwind':`<span class="bad">${Math.round(-b.head)} kt tailwind</span>`} · <span class="${xcls}">${Math.round(b.cross)} kt crosswind from the ${esc(b.side)}${m.wgst?' ('+Math.round(b.xg)+' in gusts)':''}</span></span><span class="muted small">${esc((b.e.len||0).toLocaleString())} × ${esc(b.e.wid||'')} ft · your crosswind limit ${esc(xw)} kt</span></div>
   <div class="scroll"><table style="margin-top:8px"><thead><tr><th>Rwy</th><th class="n">Head</th><th class="n">Cross</th><th class="n">Gust x-wind</th></tr></thead><tbody>${b.all.map((r,i)=>`<tr${i?'':' class="bestrow"'}><td>${esc(r.e.id)}</td><td class="n ${r.head<-tw?'bad':''}">${Math.round(r.head)>=0?Math.round(r.head)+0:'−'+Math.round(-r.head)+' tail'}</td><td class="n">${Math.round(r.cross)} ${esc(r.side[0].toUpperCase())}</td><td class="n ${r.xg>xw?'bad':''}">${Math.round(r.xg)}</td></tr>`).join('')}</tbody></table></div>`}
-function limits(id){const m=W&&(W.M[id]||[])[0];if(!m)return'';const mi=S.mins;const rows=[];const add=(lvl,txt,val)=>rows.push(`<li class="${lvl===2?'li-bad':lvl===1?'li-warn':''}"><span class="${['ok','warn','bad'][lvl]}">${['✓','!','✕'][lvl]}</span><span>${txt}</span><span class="v">${val}</span></li>`);
+function limits(id){const m=W&&(W.M[id]||[])[0];if(!m)return'';const mi=S.mins;const rows=[];const add=(lvl,txt,val)=>rows.push(`<li class="${lvl===2?'li-bad':lvl===1?'li-warn':''}"><span class="${['okw','warn','bad'][lvl]}">${['✓','!','✕'][lvl]}</span><span>${txt}</span><span class="v">${val}</span></li>`);
   const ceil=ceilOf(m.clouds),vis=visNum(m.visib);
   add(ceil!=null&&ceil<mi.ceil?2:0,`Ceiling at or above ${mi.ceil.toLocaleString()} ft`,ceil==null?'none':ceil.toLocaleString());
   add(vis!=null&&vis<mi.vis?2:0,`Visibility at least ${mi.vis} sm`,esc(m.visib??'n/a'));
@@ -2277,7 +2277,7 @@ function hzBlock(ids){if(!W)return'';const e=W.err&&(W.err.sigmet||W.err.gairmet
 
 const r100=x=>Math.round(x/100)*100;const ftTxt=x=>r100(x).toLocaleString()+' ft';
 const hm=h=>{const t=Math.round(h*60);return Math.floor(t/60)+':'+pad(t%60)};
-const liRow=(lvl,txt,val)=>`<li class="${lvl===2?'li-bad':lvl===1?'li-warn':''}"><span class="${['ok','warn','bad'][lvl]}">${['✓','!','✕'][lvl]}</span><span>${txt}</span><span class="v">${val}</span></li>`;
+const liRow=(lvl,txt,val)=>`<li class="${lvl===2?'li-bad':lvl===1?'li-warn':''}"><span class="${['okw','warn','bad'][lvl]}">${['✓','!','✕'][lvl]}</span><span>${txt}</span><span class="v">${val}</span></li>`;
 function iceBlock(id){const pr=W&&W.prof;const rows=[];let fzFt=null;
   if(!pr||pr.id!==id||!Array.isArray(pr.lv)||!pr.lv.some(l=>l.t!=null)){rows.push(liRow(1,'Freezing level and icing layers (GFS)',pr&&pr._err?'not loaded':'refresh to load'))}
   else{const m=(W.M[id]||[])[0]||{};const elev=ftOf(m.elev)??ftOf((W.A[id]||{}).elev)??0;
@@ -2385,12 +2385,12 @@ function liveBox(id){if(!W)return'';const m=(W.M[id]||[])[0],cur=catM(m);const T
     const worse=soon.find(p=>p.timeFrom>now&&CO[p.cat]>CO[cur]),better=soon.find(p=>p.timeFrom>now&&CO[p.cat]<CO[cur]);
     const tw=T.temp.filter(p=>p.timeTo>now&&p.timeFrom<now+43200&&CO[p.cat]>CO[cur]);const at=p=>`${esc(fT(new Date(p.timeFrom*1000)))} (in ${esc(inH(p.timeFrom))})`;
     if(worse){nAl++;it.push(`<div data-alj class="alert ${CO[worse.cat]>=2?'bad':''}"><b>Conditions deteriorating.</b> ${chip(cur)} now; the TAF${via} has ${chip(worse.cat)} from ${at(worse)}${worse.wxString?', '+esc(worse.wxString):''}.</div>`)}
-    else if(better)it.push(tile('Improving','ok',`${chip(cur)} now; the TAF${via} has ${chip(better.cat)} from ${at(better)}.`));
-    else it.push(tile('Steady','ok',`The TAF${via} keeps ${chip(cur)} through ${esc(fT(new Date(end*1000)))}.`));
+    else if(better)it.push(tile('Improving','okw',`${chip(cur)} now; the TAF${via} has ${chip(better.cat)} from ${at(better)}.`));
+    else it.push(tile('Steady','okw',`The TAF${via} keeps ${chip(cur)} through ${esc(fT(new Date(end*1000)))}.`));
     if(tw.length){nAl++;const q=tw[0];it.push(`<div data-alj class="alert"><b>Temporary ${esc(q.cat)}.</b> ${esc(q.fcstChange||'PROB')}${q.probability?' '+esc(q.probability)+'%':''} ${chip(q.cat)} ${esc(fT(new Date(q.timeFrom*1000)))}–${esc(fT(new Date(q.timeTo*1000)))}${q.wxString?', '+esc(q.wxString):''}.</div>`)}
     const fp=(tafAt(T.t,now)||{}).p;if(fp&&CO[fp.cat]!=null){const d=CO[fp.cat]-CO[cur];
       if(d<0){nAl++;it.push(`<div data-alj class="alert bad"><b>Worse than forecast.</b> The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.</div>`)}
-      else it.push(tile(d?'Forecast running conservative':'Forecast on track',d?'warn':'ok',`The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.`))}}
+      else it.push(tile(d?'Forecast running conservative':'Forecast on track',d?'warn':'okw',`The TAF${via} says ${chip(fp.cat)} for now; the METAR reports ${chip(cur)}.`))}}
   else it.push(`<p class="muted small" style="margin:0">${m?'No TAF for '+esc(id)+' or a nearby airport,':'No METAR for '+esc(id)+' in the last 3 hours,'} so there is no trend check.</p>`);
   const hz=hzFor([id]);nAl+=hz.length;
   {const sp=[1,2,3].map(d=>{const e=(W.spc||[]).find(x=>x.day===d);return e&&e.at&&e.at[id]?{d,lab:e.at[id],v:spcMs(e.valid)}:null}).filter(Boolean);
@@ -2400,7 +2400,7 @@ function liveBox(id){if(!W)return'';const m=(W.M[id]||[])[0],cur=catM(m);const T
   if(!A)area=`<p class="muted small">${W.err&&W.err.area?'Could not load stations near '+esc(id)+' ('+esc(W.err.area)+').':'Stations near '+esc(id)+' load with the weather (tap Refresh).'}</p>`;
   else{const n=A.n||0,bad=(A.IFR||0)+(A.LIFR||0);const K=['VFR','MVFR','IFR','LIFR'];
     const nr=(A.near||[]).slice(0,5).map(x=>`<tr><td><b>${esc(x.id)}</b></td><td>${chip(x.cat)}</td><td class="n">${esc(x.nm)} nm ${esc(cmp(x.brg))}</td><td class="n">${x.wspd===0?'calm':x.wdir==null||x.wdir==='VRB'?'VRB '+esc(x.wspd??''):esc(pad3(toMag(x.wdir,vv)))+'°/'+esc(x.wspd??'')+(x.wgst?'G'+esc(x.wgst):'')}</td></tr>`).join('');
-    area=`<p class="small" style="margin:0 0 6px"><b>Within 100 nm:</b> ${n} stations, <b class="${bad/Math.max(n,1)>=.4?'bad':bad?'warn':'ok'}">${n?Math.round(bad/n*100):0}% IFR or worse</b></p>${n?`<div class="taf" style="height:14px;margin:0 0 4px">${K.filter(k=>A[k]).map(k=>`<div class="c-${k}" style="width:${A[k]/n*100}%"></div>`).join('')}</div><p class="small muted" style="margin:0">${K.map(k=>`${k} ${A[k]||0}`).join(' · ')}</p>`:''}${liveScope(A,id)}${nr?`<div class="scroll"><table><thead><tr><th>Nearest to ${esc(id)}</th><th>Cat</th><th class="n">Distance</th><th class="n">Wind (mag)</th></tr></thead><tbody>${nr}</tbody></table></div>`:''}`}
+    area=`<p class="small" style="margin:0 0 6px"><b>Within 100 nm:</b> ${n} stations, <b class="${bad/Math.max(n,1)>=.4?'bad':bad?'warn':'okw'}">${n?Math.round(bad/n*100):0}% IFR or worse</b></p>${n?`<div class="taf" style="height:14px;margin:0 0 4px">${K.filter(k=>A[k]).map(k=>`<div class="c-${k}" style="width:${A[k]/n*100}%"></div>`).join('')}</div><p class="small muted" style="margin:0">${K.map(k=>`${k} ${A[k]||0}`).join(' · ')}</p>`:''}${liveScope(A,id)}${nr?`<div class="scroll"><table><thead><tr><th>Nearest to ${esc(id)}</th><th>Cat</th><th class="n">Distance</th><th class="n">Wind (mag)</th></tr></thead><tbody>${nr}</tbody></table></div>`:''}`}
   const ds=days(id),keys=ds?Object.keys(ds).sort().slice(0,7):[];
   const wk=keys.map(k=>{const ps=ds[k],dy=ps.find(p=>p.d),nt=ps.find(p=>!p.d),pp=dy||ps[0];const s=dayScore(ps),cc=cvL(id,k),lv=Math.max(s.lvl,cc?cc.lvl:0);const pop=Math.max(0,...ps.map(p=>p.pop||0));
     return`<div class="d7"><b>${esc(new Date(k+'T12:00:00').toLocaleDateString([],{weekday:'short'}))}</b><span class="hl">${dy?esc(dy.t)+'°':'–'}<span class="muted">/${nt?esc(nt.t)+'°':'–'}</span></span><i>${esc(pp.f||'')}</i><i>${pop}% precip · ${esc(pp.wd||'')} ${esc(ktTxt(pp.w))}</i><span class="lv d${lv}" title="${esc(s.why.join(', ')||'nothing flagged')}">${['good','marginal','avoid'][lv]}</span>${cc?`<i>${cc.vfr}% VFR (model, daytime)</i>`:''}</div>`}).join('');
@@ -2708,14 +2708,14 @@ function rRoutes(){const el=$('planRoutes');if(!el)return;if(!W){el.innerHTML='<
       return`<button type="button" class="${l<0?'dn':'d'+l}${ki>=5?' lc':''}${st.chg?' chg':''}" data-rt="${i}" data-day="${k}" aria-pressed="${openDay[i]===k}" title="${esc(fD(dt))}: ${['good','marginal','avoid'][l]||'no data'}${vf.length?', '+Math.min(...vf)+'% VFR (model, daylight)':''}${sp?', SPC '+esc(SPCN[sp]||sp):''}${ki>=5?' (low confidence)':''}${st.chg?', changed since '+esc(fT(new Date(st.chg.at))):''}">${esc(dt.toLocaleDateString([],{weekday:'short'}).slice(0,2))}<small>${esc(dt.getDate())}</small></button>`}).join('');
     let det='';const k=openDay[i];if(k){det=`<div class="g2 even" style="margin-top:10px">${[a,b].map(id=>{const ds=days(id);const ps=ds&&ds[k];if(!ps)return`<div class="tile"><b style="font-size:16px">${esc(id)}</b><i>No forecast.</i></div>`;const s=dayScore(ps),cc=cvL(id,k),lv=Math.max(s.lvl,cc?cc.lvl:0),why=[...s.why,...(cc&&cc.lvl?[cc.lvl===2?'IFR ceilings or visibility':'MVFR ceilings or visibility']:[])];
       const sp1=spcDay(k,[id]);const chg=(DH[a+'>'+b+'|'+k]||{}).prev;
-      return`<div class="tile"><b style="font-size:16px">${esc(id)} <span class="${['ok','warn','bad'][lv]}">${['good','marginal','avoid'][lv]}</span></b><i>${esc(why.join(', ')||'nothing flagged')}</i>${sp1?`<i class="${spcLvl(sp1)===2?'bad':'warn'}">SPC: ${esc(SPCN[sp1]||sp1)}</i>`:''}${chg&&id===a?`<i>Route was ${esc(['good','marginal','avoid'][chg.l]||'no data')} at ${esc(fT(new Date(chg.at)))} ${esc(fD(new Date(chg.at)))}${chg.why?' ('+esc(chg.why)+')':''}.</i>`:''}${cc?`<i>Model, 7 AM–6 PM: ${cc.vfr}% VFR${cc.c.cig!=null?', ceilings down to ~'+esc(r100(cc.c.cig).toLocaleString())+' ft':''}${cc.c.vis!=null&&cc.c.vis<6?', visibility down to '+esc(cc.c.vis)+' sm':''}</i>`:''}${ps.map(p=>`<p class="small" style="margin:6px 0 0"><b>${esc(p.n)}:</b> ${esc(p.f)}, ${esc(p.wd)} ${esc(p.w)}${p.pop!=null?', '+esc(p.pop)+'% precip':''}, ${esc(p.t)}°F</p>`).join('')}</div>`}).join('')}</div>`}
+      return`<div class="tile"><b style="font-size:16px">${esc(id)} <span class="${['okw','warn','bad'][lv]}">${['good','marginal','avoid'][lv]}</span></b><i>${esc(why.join(', ')||'nothing flagged')}</i>${sp1?`<i class="${spcLvl(sp1)===2?'bad':'warn'}">SPC: ${esc(SPCN[sp1]||sp1)}</i>`:''}${chg&&id===a?`<i>Route was ${esc(['good','marginal','avoid'][chg.l]||'no data')} at ${esc(fT(new Date(chg.at)))} ${esc(fD(new Date(chg.at)))}${chg.why?' ('+esc(chg.why)+')':''}.</i>`:''}${cc?`<i>Model, 7 AM–6 PM: ${cc.vfr}% VFR${cc.c.cig!=null?', ceilings down to ~'+esc(r100(cc.c.cig).toLocaleString())+' ft':''}${cc.c.vis!=null&&cc.c.vis<6?', visibility down to '+esc(cc.c.vis)+' sm':''}</i>`:''}${ps.map(p=>`<p class="small" style="margin:6px 0 0"><b>${esc(p.n)}:</b> ${esc(p.f)}, ${esc(p.wd)} ${esc(p.w)}${p.pop!=null?', '+esc(p.pop)+'% precip':''}, ${esc(p.t)}°F</p>`).join('')}</div>`}).join('')}</div>`}
     const endTxt=id=>{const m=(W.M[id]||[])[0];return`<span>${esc(id)} ${chip(m&&m.fltCat)} <span class="muted">${m?esc(windTxt(m,id)):'no METAR'}</span></span>`};
     return`<div class="card"><div class="route-h"><b>${esc(a)} ⇄ ${esc(b)}</b><span class="muted small">${g?Math.round(g.nm)+' nm · '+(varOf(a)!=null?'magnetic course '+pad3(toMag(g.tc,varOf(a)))+'°':'course '+pad3(Math.round(g.tc))+'° true (variation unknown)'):'distance unknown'}</span></div>
      <div class="ends">${endTxt(a)}${endTxt(b)}</div><div class="days">${sq||'<span class="muted small">No 7-day forecast.</span>'}</div>${det}
      <div class="row" style="margin-top:10px"><button class="btn sm" type="button" data-plan="${i}">Plan this flight</button><button class="btn sm" type="button" data-del="${i}">Remove</button></div></div>`}).join('');
   el.innerHTML=`<h2 style="margin-top:6px">Your routes · next 7 days</h2>${cards||'<p class="muted">No routes yet.</p>'}
    <div class="card"><h3>Add a route</h3><form id="addRt" class="row"><input id="rtA" maxlength="4" placeholder="KPCW" style="width:7em" aria-label="From"><input id="rtB" maxlength="4" placeholder="KCMH" style="width:7em" aria-label="To"><button class="btn pri" type="submit">Add</button></form><p class="note">Up to 5 routes. New airports load on the next refresh.</p></div>
-   <p class="note">Day squares: <span class="ok">good</span>, <span class="warn">marginal</span>, <span class="bad">avoid</span>, worst of the two ends, from NWS point forecasts: storms, freezing precip, snow, fog, precip chance (30% / 60%) and sustained wind (15 / 22 kt). Ceilings and visibility come from the GFS model for daylight hours (7 AM–6 PM): 2+ hours IFR = avoid, 3+ hours MVFR or worse = marginal. PlaneWX uses a different model (NBM), so a day can still differ. Check the TAF and a briefing before you go.</p>`;
+   <p class="note">Day squares: <span class="okw">good</span>, <span class="warn">marginal</span>, <span class="bad">avoid</span>, worst of the two ends, from NWS point forecasts: storms, freezing precip, snow, fog, precip chance (30% / 60%) and sustained wind (15 / 22 kt). Ceilings and visibility come from the GFS model for daylight hours (7 AM–6 PM): 2+ hours IFR = avoid, 3+ hours MVFR or worse = marginal. PlaneWX uses a different model (NBM), so a day can still differ. Check the TAF and a briefing before you go.</p>`;
   $('addRt').onsubmit=async e=>{e.preventDefault();const a=$('rtA').value.trim().toUpperCase(),b=$('rtB').value.trim().toUpperCase();if(!okId(a)||!okId(b)||a===b){$('rtB').setCustomValidity('Enter two airport IDs, like KPCW and KCMH');$('rtB').reportValidity();return}
     if(S.routes.length>=5){$('rtB').setCustomValidity('Five routes max: remove one first');$('rtB').reportValidity();return}S.routes.push([a,b]);await saveSettings();loadWx(true)};
   $('rtB').oninput=()=>$('rtB').setCustomValidity('');
@@ -2880,13 +2880,13 @@ const endur=Math.max(0,P.fob-TKOFF)/gph,rng=Math.max(0,(P.fob-TKOFF-resG)/gph*ta
     {l:spL,t:'Thunderstorm outlook along the route (SPC)',v:spLab?esc(SPCN[spLab]||spLab):(PW&&PW.wa&&(PW.wa.spc||[]).length?'none':'not loaded')},
     {l:hzN?1:0,t:'AIRMETs / SIGMETs at either end',v:hzN?hzN+' active':'none'},
     null].filter(Boolean);
-  const GL=Math.max(...ITEMS.map(x=>x.l)),GN=['Green','Yellow','Red'],GH=['Looks good','Caution','Red: rethink the trip'],bad=ITEMS.filter(x=>x.l>0).sort((a,b)=>b.l-a.l);
+  const GL=Math.max(...ITEMS.map(x=>x.l)),GN=['Good','Yellow','Red'],GH=['Looks good','Caution','Red: rethink the trip'],bad=ITEMS.filter(x=>x.l>0).sort((a,b)=>b.l-a.l);
   const tLv=ms=>{const e=ms+eteH*3600e3,pa=Math.abs(ms-Date.now())<3600e3&&mA?mA:(tafAt(tA,ms/1000)||{}).p,pb=(tafAt(tB,e/1000)||{}).p||(Math.abs(e-Date.now())<3600e3?mB:null);if(!pa||!pb)return -1;
     const s2=sun(new Date(e),B.lat,B.lon,-.833),nt=s2&&(new Date(e)>s2.set||new Date(e)<s2.rise);return Math.max(cvl(pa).l,cvl(pb).l,nt?1:0)};
   const HRS=[];for(let h=-6;h<=6;h++){const ms=dep.getTime()+h*3600e3;if(ms<Date.now()-30*60e3)continue;HRS.push({h,ms,l:tLv(ms)})}
   const cur=HRS.find(x=>x.h===0),better=cur&&cur.l>0?HRS.filter(x=>x.l>=0&&x.l<cur.l).sort((a,b)=>Math.abs(a.h)-Math.abs(b.h))[0]:null;
-  const strip=HRS.length?`<h3 style="margin:14px 0 6px;font-size:16px">Departure time, 6 hours either way</h3><div class="days">${HRS.map(x=>`<button type="button" class="${x.l<0?'dn':'d'+x.l}" data-dep="${esc(toLocalInput(new Date(x.ms)))}" aria-pressed="${x.h===0}" title="${esc(tT(new Date(x.ms),tzA))}: ${['green','yellow','red'][x.l]||'no TAF'}">${esc(new Date(x.ms).toLocaleTimeString([],{hour:'numeric'}).replace(/\s?[AP]M/,''))}<small>${esc(new Date(x.ms).toLocaleTimeString([],{hour:'numeric'}).match(/[AP]M/)||'')}</small></button>`).join('')}</div>
-    <p class="small" style="margin:6px 0 0">${better?`<b class="ok">Better: leave at ${esc(tT(new Date(better.ms),tzA))}</b> (${['green','yellow'][better.l]} on ceilings, visibility and daylight).`:cur&&cur.l===0?'Your departure time is already green on ceilings, visibility and daylight.':'No better hour inside the TAFs.'} Tap an hour to use it; winds aloft stay from the hour you computed.</p>`:'';
+  const strip=HRS.length?`<h3 style="margin:14px 0 6px;font-size:16px">Departure time, 6 hours either way</h3><div class="days">${HRS.map(x=>`<button type="button" class="${x.l<0?'dn':'d'+x.l}" data-dep="${esc(toLocalInput(new Date(x.ms)))}" aria-pressed="${x.h===0}" title="${esc(tT(new Date(x.ms),tzA))}: ${['good','yellow','red'][x.l]||'no TAF'}">${esc(new Date(x.ms).toLocaleTimeString([],{hour:'numeric'}).replace(/\s?[AP]M/,''))}<small>${esc(new Date(x.ms).toLocaleTimeString([],{hour:'numeric'}).match(/[AP]M/)||'')}</small></button>`).join('')}</div>
+    <p class="small" style="margin:6px 0 0">${better?`<b class="okw">Better: leave at ${esc(tT(new Date(better.ms),tzA))}</b> (${['good','yellow'][better.l]} on ceilings, visibility and daylight).`:cur&&cur.l===0?'Your departure time is already good on ceilings, visibility and daylight.':'No better hour inside the TAFs.'} Tap an hour to use it; winds aloft stay from the hour you computed.</p>`:'';
   const city=id=>{const n=String((W.A[id]||{}).name||id).split('/')[0].toLowerCase().replace(/\b\w/g,c=>c.toUpperCase());return n||id};
   const dTxt=(()=>{const t0=new Date();t0.setHours(0,0,0,0);const dd=Math.round((new Date(dep).setHours(0,0,0,0)-t0)/864e5);return dd===0?'today':dd===1?'tomorrow':dep.toLocaleDateString([],{weekday:'long'})})();
   /* v8.42 (12-08): the Dimitra text adds the NWS forecast at the destination: the period you land in and the two after it (the next day + night) */
@@ -2905,7 +2905,7 @@ const endur=Math.max(0,P.fob-TKOFF)/gph,rng=Math.max(0,(P.fob-TKOFF-resG)/gph*ta
     <div class="row" style="margin-top:10px"><button class="btn sm" type="button" id="crewCopy">Copy for Dimitra</button><span class="small muted" id="crewMsg"></span></div><div id="crewOut"></div>
     ${strip}
     <details style="margin-top:10px"><summary class="small">All checks</summary><ul class="chk" style="margin-top:6px">${ITEMS.map(x=>liRow(x.l,x.t,x.v)).join('')}</ul></details>
-    <p class="note">Green / yellow / red against your minimums (Airplane → My limits), 12,500 ft top, FIKI. Facts only; you make the call.</p></div>`;
+    <p class="note">Good / yellow / red against your minimums (Airplane → My limits), 12,500 ft top, FIKI. Facts only; you make the call.</p></div>`;
   const ST=PW&&PW.wa&&PW.wa.stops||[];const stopsTxt=ST.length?': fuel-stop ideas below':'';
   const stopsCard=ST.length&&(extra<0||g.nm>350)?`<div class="card"><h3>Fuel-stop ideas on the route</h3><ul class="chk">${ST.map(x=>`<li><span class="ok">⛽</span><span><b>${esc(x.id)}</b> ${esc(x.name)} <span class="muted small">${esc(x.city||'')}${x.region?', '+esc(String(x.region).replace(/^US-|^CA-/,'')):''} · ${esc(x.along)} nm from ${esc(P.from)}, ${esc(x.off)} nm off course · longest paved runway ${esc(Number(x.rwy).toLocaleString())} ft · <a href="https://www.airnav.com/airport/${encodeURIComponent(x.id)}" target="_blank" rel="noopener">fuel and FBO (AirNav)</a></span></span><span><button class="btn sm" type="button" data-stop="${esc(x.id)}">Plan leg 1</button></span></li>`).join('')}</ul><p class="note">Public airports within 25 nm of the route, 30–75% of the way, with a paved runway of 3,500 ft or more (OurAirports data). Fuel availability isn’t in the data: check AirNav or call ahead.</p></div>`:'';
   const FQ=PW&&PW.wa&&PW.wa.freq||{};const fqList=id=>(FQ[id]||[]).map(f=>fqChip(f.type||'',f.mhz||'')).join(' ')||'<span class="muted small">none listed</span>';
@@ -3323,7 +3323,7 @@ function mgTempSvg(G){const n=G.cols.length,W2=n*MGCW,H2=64,T=G.cols.flatMap(c=>
   let lo=Math.floor(Math.min(...T))-2,hi=Math.ceil(Math.max(...T))+2;if(hi-lo<8){const m=(hi+lo)/2;lo=Math.floor(m-4);hi=Math.ceil(m+4)}
   const y=v=>((hi-v)/(hi-lo)*(H2-8)+4).toFixed(1),pl=(k,col)=>{const P=G.cols.map((c,i)=>c[k]==null?null:`${i*MGCW+MGCW/2},${y(c[k])}`).filter(Boolean);return P.length?`<polyline points="${P.join(' ')}" fill="none" stroke="${col}" stroke-width="2.4"/>${P.map(p=>`<circle cx="${p.split(',')[0]}" cy="${p.split(',')[1]}" r="2.6" fill="${col}"/>`).join('')}`:''};
   const z=lo<0&&hi>0?`<line x1="0" x2="${W2}" y1="${y(0)}" y2="${y(0)}" stroke="var(--blue)" stroke-dasharray="4 4" stroke-width="1"/>`:'';
-  return`<svg width="${W2}" height="${H2}" role="img" aria-label="Temperature and dew point">${z}${pl('dc','var(--vfr)')}${pl('tc','var(--ifr)')}</svg>`}
+  return`<svg width="${W2}" height="${H2}" role="img" aria-label="Temperature and dew point">${z}${pl('dc','var(--ink)')}${pl('tc','var(--ifr)')}</svg>`}
 function mgSummary(G,id){const C=G.cols.filter(c=>c.cat&&c.date.getTime()<=Date.now()+24*3600e3);if(!C.length)return'';
   const worst=C.reduce((w,c)=>CAT_ORDER[c.cat]>CAT_ORDER[w.cat]?c:w,C[0]),first=C.find(c=>c.cat!=='VFR');
   const when=c=>`${fD(c.date).split(',')[0]} ${mgHr(c.date)}`;
@@ -3371,7 +3371,7 @@ function rMeteo(){const el=$('v-meteo'),id=mgId(),d=MG[id];
         ${row('Wind<br><small>surface, mag</small>',c=>c.wspd==null?null:c.wspd<3?`calm${c.gst!=null&&c.gst>=10?`<br><b class="warn">G${Math.round(c.gst)}</b>`:''}`:`${dm(c.wdir)}<br><b>${Math.round(c.wspd)}</b>${c.gst!=null&&c.gst>c.wspd+2?`<b class="warn">G${Math.round(c.gst)}</b>`:''}`)}
         ${es.length?row('Crosswind<br><small>best rwy, kt</small>',xw):''}
         ${row('Temp / RH',c=>c.tc==null?null:`<b>${Math.round(c.tc)}°</b><br><small class="muted">${mgRH(c.tc,c.dc)??'–'}%</small>`)}
-        ${span('<div class="mgax" style="height:64px;padding-top:6px">Temp <span style="color:var(--ifr)">●</span><br>Dew <span style="color:var(--vfr)">●</span></div>',mgTempSvg(G),64)}
+        ${span('<div class="mgax" style="height:64px;padding-top:6px">Temp <span style="color:var(--ifr)">●</span><br>Dew <span style="color:var(--ink)">●</span></div>',mgTempSvg(G),64)}
         <tr class="mgsep"><th scope="row" colspan="1">Winds aloft</th><td colspan="${cols.length}"><small class="muted">GFS model, magnetic, kt, °C</small></td></tr>
         ${al(3000)}${al(6000)}${al(9000)}${al(12000)}
       </tbody></table>`;
@@ -3485,7 +3485,7 @@ function rtView(el,head){const okR=okId(P.from)&&okId(P.to)&&P.from!==P.to;
     ${row('NBM<br><small>nearest station, ceiling, vis</small>',c=>{const b=NB[c.k];if(!b)return'<span class="muted small">none<br>within<br>30 nm</span>';if(b.none)return`<small><b>${esc(b.id)}</b>${b.nm!=null?'<br>'+Math.round(b.nm)+' nm':''}</small><br><span class="muted small">no NBM</span>`;
       return`<span class="mgcat" style="background:${catCol(b.c)}">${b.c}</span><small><b>${esc(b.id)}</b>${b.nm!=null?'<br>'+Math.round(b.nm)+' nm':''}<br>clg ${rtClg(b.ce)}<br>${rtVis(b.vs)} sm</small>`})}
     ${row(`Wind<br><small>${A.toLocaleString()} ft, mag</small>`,c=>c.w?`${dm(c.w.d)}<br><b>${Math.round(c.w.s)}</b> kt`:null)}
-    ${row('Head / tail<br><small>kt</small>',c=>{if(!c.w)return null;const v=Math.round(c.comp);return`<b class="${v<-15?'bad':v<0?'warn':'ok'}">${v>0?'+':v<0?'−':''}${Math.abs(v)}</b>`})}
+    ${row('Head / tail<br><small>kt</small>',c=>{if(!c.w)return null;const v=Math.round(c.comp);return`<b class="${v<-15?'bad':v<0?'warn':'okw'}">${v>0?'+':v<0?'−':''}${Math.abs(v)}</b>`})}
     ${row(`Temp<br><small>${A.toLocaleString()} ft</small>`,c=>{const t=mgAt(c.L,A,'t');return t==null?null:Math.round(t)+'°C'})}
     ${row(`Cloud<br><small>${A.toLocaleString()} ft</small>`,c=>{const v=mgAt(c.L,A,'cl'),t=mgAt(c.L,A,'t');return v==null?null:`<b${v>=50&&t!=null&&t<=0&&t>=-15?' class="warn"':''}>${Math.round(v)}%</b>${v>=50&&t!=null&&t<=0&&t>=-15?'<br><small class="warn">ice?</small>':''}`})}
     ${row('Tops<br><small>cloud ≥50%</small>',c=>{const tp=rtTop(c.L,c.gnd);return tp?tp.above?'above<br>12.5k':mgK(Math.round(tp.ft/100)*100):'<span class="muted">none</span>'})}
