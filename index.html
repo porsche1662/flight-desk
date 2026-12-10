@@ -10,7 +10,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
-<!-- standalone build 2026-12-08d: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
+<!-- standalone build 2026-12-10a: runs without Claude; live weather via wx.js (+ relay); logs stay on this device (localStorage) -->
 
 <meta name="claude:search" content="A pilot's flight desk for one Cirrus SR22T: live airport weather with VFR/MVFR/IFR colors, a three-day meteogram with clouds, freezing levels and winds by altitude, route planning, fuel and oil, weight and balance, checklists, runway wind and approach views. A tabbed phone-first app in the style of an electronic flight bag or aviation weather briefing tool.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -115,6 +115,12 @@ input[type=datetime-local]{-webkit-appearance:none;appearance:none;min-height:42
 .cl-list button{text-align:left;font:500 15px var(--fb);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:9px 11px;cursor:pointer}
 .cl-list button:hover{border-color:var(--mag)}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
+.wsw{position:relative;display:flex;max-width:680px;margin:0 0 10px;border:1px solid var(--line);border-radius:999px;background:var(--sunk);padding:3px;touch-action:pan-y}
+.wsw .wsk{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:999px;background:var(--ink);transition:transform .22s ease}
+.wsw.on .wsk{transform:translateX(100%)}
+.wsw button{position:relative;flex:1;border:0;background:none;color:var(--muted);font:700 20px/1.1 var(--fd);padding:6px 4px;cursor:pointer}
+.wsw button small{display:block;font:500 12px var(--fb);letter-spacing:.02em}
+.wsw button[aria-checked=true]{color:var(--bg)}
 .seg button{font:600 15px var(--fd);letter-spacing:.02em;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:20px;padding:7px 13px;cursor:pointer}
 .seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 /* 12-07 checklist group buttons (Joe): Emergency red, Abnormal yellow, Normal green, CAS alerts purple; the open group gets an ink ring */
@@ -292,7 +298,7 @@ table.mg tr.mgsep td{text-align:left;padding-left:8px}
   <div class="clock"><b id="clkL">--:--</b> local · <b id="clkZ">----Z</b><br><span id="wxAge">weather not loaded</span> <button class="btn sm" id="refresh" type="button">Refresh</button> <button class="btn sm" id="nightBtn" type="button" title="Night colors: auto after sunset at your airport, on or off">Night: auto</button></div>
 </div></header>
 <nav id="tabs" class="band" role="tablist">
-  <span id="navCat" class="navcat" aria-live="polite"></span><button data-t="today" role="tab">Today</button><button data-t="meteo" role="tab">Meteogram</button><button data-t="plan" role="tab">Plan</button><button data-t="fuel" role="tab">Fuel</button><button data-t="wb" role="tab">W&amp;B</button><button data-t="check" role="tab">Checklists</button><button data-t="wind" role="tab">Wind</button><button data-t="appr" role="tab">Approach</button><button data-t="plane" role="tab">Airplane</button>
+  <span id="navCat" class="navcat" aria-live="polite"></span><button data-t="today" role="tab">Today</button><button data-t="meteo" role="tab">Meteogram</button><button data-t="plan" role="tab">Plan</button><button data-t="fuel" role="tab">Fuel</button><button data-t="wb" role="tab">W&amp;B</button><button data-t="check" role="tab">Checklists</button><button data-t="wind" role="tab">Airport</button><button data-t="appr" role="tab">Approach</button><button data-t="plane" role="tab">Airplane</button>
 </nav>
 <main class="band"><div class="wrap">
 <section id="v-today" data-v></section>
@@ -1971,7 +1977,7 @@ async function saveSettings(){LS.set('n224-settings',S);if(dbDoc){try{await dbDo
 /* ---------- weather fetch through the Composio connector ---------- */
 const WXPY=$('wxpy').textContent.trim();
 const HERE=()=>okId(S.here||'')?S.here:S.home;
-const homeIds=()=>{const ids=[HERE(),S.home];for(const r of S.routes)ids.push(...r);return[...new Set(ids)].filter(okId)};
+const homeIds=()=>{const ids=[HERE(),S.home];try{ids.push(P.from,P.to)}catch(e){}for(const r of S.routes)ids.push(...r);return[...new Set(ids)].filter(okId)};
 const proxyOf=id=>S.proxy[id]||(W&&W.tafnear&&W.tafnear[id]?W.tafnear[id][0]:'');
 function findStdout(x,dp=0){if(x==null||dp>6)return null;if(typeof x==='string'){const t=x.trim();if(t.startsWith('{"ok"'))return t;try{return findStdout(JSON.parse(t),dp+1)}catch(e){return null}}
   if(typeof x==='object'){if(typeof x.stdout==='string'&&x.stdout.trim().startsWith('{'))return x.stdout;for(const k of Object.keys(x)){const v=findStdout(x[k],dp+1);if(v)return v}}return null}
@@ -2217,7 +2223,7 @@ function trfDraw(){const g=$('trf-t'),sv=$('fld-t'),info=$('trfInfo');if(!sv){if
   if(!info)return;
   const rows=L.map(a=>`<tr><td><b class="trf" style="color:light-dark(#0e7490,#38d9f5)">${esc(nm(a))}</b> <span class="muted">${esc(a.t||'')}</span></td><td class="n">${esc(rel(a))}</td><td class="n">${esc(a.dst.toFixed(1))} nm</td><td class="n">${a.gs!=null?Math.round(a.gs)+' kt':''}</td></tr>`).join('');
   info.innerHTML=`<p style="margin:0"><b>Traffic</b> · ${L.length?L.length+' aircraft':'none seen'} within 5 nm <span class="muted small">· updated ${esc(ago(TRF.at))}${TRF.src?' · '+esc(TRF.src):''}</span></p>${TRF.err?`<p class="warn small" style="margin:4px 0 0">Traffic didn’t update: ${esc(TRF.err)}</p>`:''}${rows?`<div class="scroll"><table style="margin-top:6px"><thead><tr><th>Aircraft</th><th class="n">Alt vs field</th><th class="n">Dist</th><th class="n">GS</th></tr></thead><tbody>${rows}</tbody></table></div>`:''}<p class="note">Awareness only, not for collision avoidance. ADS-B from volunteer receivers, 5–30 s behind; aircraft without ADS-B, or too low for a nearby receiver, won’t show. Outer ring = 5 nm. Altitude is feet above the field (METAR altimeter applied); faded = on the ground.</p>`;trfBind()}
-async function trfPoll(){clearTimeout(trfT);if(!TRFON||tab!=='wind'||document.visibilityState!=='visible')return;const id=HERE(),p=where(id);
+async function trfPoll(){clearTimeout(trfT);if(!TRFON||tab!=='wind'||document.visibilityState!=='visible')return;const id=windId(),p=where(id);
   if(!p||p.lat==null){trfT=setTimeout(trfPoll,20000);return}
   const fresh=TRF&&TRF.id===id&&Date.now()-TRF.at<15000;
   if(!fresh&&!trfBusy){trfBusy=true;
@@ -2453,10 +2459,20 @@ const RWY=LS.get('n224-rwy',{});
 const pad2=n=>String(n).padStart(2,'0');
 const parseVar=s=>{const m=/^(\d{1,2}(?:\.\d+)?)\s*([EW])$/.exec(String(s||'').trim().toUpperCase());return m?(m[2]==='W'?+m[1]:-m[1]):null};
 const varTxt=v=>v==null?'unknown':v===0?'0°':Math.abs(v)+'°'+(v>0?'W':'E');
-function rWind(){const el=$('v-wind'),id=HERE();
-  if(!W||(busy&&!W.A[id]&&!(W.M[id]||[]).length&&!(W.here&&W.here.id===id))){el.innerHTML=wxProblem()+(busy||!WERR?'<p class="empty">Loading live weather for '+esc(id)+'…</p>':'');return}
+/* Airport tab (was Wind; Cam 12-10): slide left for the departure, right for the planned destination */
+let WSIDE=LS.get('n224-wside','dep');
+const wDep=()=>HERE(),wDst=()=>{try{return okId(P.to)&&P.to!==wDep()?P.to:''}catch(e){return''}};
+const windId=()=>WSIDE==='dst'&&wDst()?wDst():wDep();
+function wSwitch(){const d=wDst();if(!d)return'';const on=WSIDE==='dst';
+ return `<div class="wsw${on?' on':''}" id="wsw" role="radiogroup" aria-label="Departure or destination"><span class="wsk"></span><button type="button" data-ws="dep" role="radio" aria-checked="${!on}">${esc(wDep())}<small>Departure</small></button><button type="button" data-ws="dst" role="radio" aria-checked="${on}">${esc(d)}<small>Destination</small></button></div>`}
+function wSet(v){if(v===WSIDE)return;WSIDE=v;LS.set('n224-wside',v);const id=windId();rWind();if(W&&!W.A[id]&&!(W.M[id]||[]).length&&!busy)loadWx(true)}
+document.addEventListener('click',e=>{const b=e.target.closest('#wsw [data-ws]');if(b)wSet(b.dataset.ws)});
+{let x0=null;document.addEventListener('touchstart',e=>{x0=e.target.closest('#wsw')?e.touches[0].clientX:null},{passive:true});
+ document.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>25)wSet(dx>0?'dst':'dep')},{passive:true})}
+function rWind(){const el=$('v-wind'),id=windId();
+  if(!W||(busy&&!W.A[id]&&!(W.M[id]||[]).length&&!(W.here&&W.here.id===id))){el.innerHTML=wSwitch()+wxProblem()+(busy||!WERR?'<p class="empty">Loading live weather for '+esc(id)+'…</p>':'');return}
   const a=W.A[id]||{},m=(W.M[id]||[])[0];const vv=varOf(id);const hn=W.here&&W.here.id===id?W.here.name:'';
-  el.innerHTML=wxProblem()+`<div style="max-width:680px"><div class="card"><h2>${esc(id)} <span class="muted" style="font:500 16px var(--fb)">${esc(a.name||(m&&m.name)||hn||'')}</span></h2>${aptInfo(id)}<div id="trfTop" class="row" style="margin:0 0 6px;gap:8px"></div>${fieldSvg(id,metFor(id),null,'t',vv||0,true)}<div id="wBest">${bestTxt(id)}</div><div id="trfInfo" class="lwi small" style="margin-top:10px"></div><p class="note">Turned so the best runway points straight up, as you see it lined up. N is ${vv==null?'true north (variation unknown)':'magnetic north (variation '+esc(varTxt(vv))+')'}; drawn through one center point, not to the airport layout. Drag the blue arrow to set the wind direction (1° steps); amber = set by hand, cleared by a newer METAR or a Refresh. Shaded arc = variable range.</p>${metarTable(id)}</div>
+  el.innerHTML=wSwitch()+wxProblem()+`<div style="max-width:680px"><div class="card"><h2>${esc(id)} <span class="muted" style="font:500 16px var(--fb)">${esc(a.name||(m&&m.name)||hn||'')}</span></h2>${aptInfo(id)}<div id="trfTop" class="row" style="margin:0 0 6px;gap:8px"></div>${fieldSvg(id,metFor(id),null,'t',vv||0,true)}<div id="wBest">${bestTxt(id)}</div><div id="trfInfo" class="lwi small" style="margin-top:10px"></div><p class="note">Turned so the best runway points straight up, as you see it lined up. N is ${vv==null?'true north (variation unknown)':'magnetic north (variation '+esc(varTxt(vv))+')'}; drawn through one center point, not to the airport layout. Drag the blue arrow to set the wind direction (1° steps); amber = set by hand, cleared by a newer METAR or a Refresh. Shaded arc = variable range.</p>${metarTable(id)}</div>
    <p class="src">The airport you’re at is set on the Today tab. Live data: aviationweather.gov (METAR, runways) through the Flight Desk relay. Winds are magnetic (the report’s true direction plus the airport’s variation) except the METAR table, which shows the report as issued, in true. Elevation and frequencies: OurAirports (public domain), so check the chart supplement before you rely on a frequency.</p></div>`;bindWind();trfDraw();trfPoll()}
 
 /* ---------- APPROACH: FAA d-TPP plates + simulated visual approach ---------- */
